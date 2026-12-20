@@ -100,11 +100,17 @@ export class SpiderManCharacterController {
     this._rightOrigin = new THREE.Vector3();
     this._headWorld = new THREE.Vector3();
 
-    // Smooth IK blend weights
+    // Smooth IK blend weights & procedural locomotion phase
     this._ikWeightR = 0;
     this._ikWeightL = 0;
     this._ikDirR = new THREE.Vector3(0, 1, 0);
     this._ikDirL = new THREE.Vector3(0, 1, 0);
+    this._stridePhase = 0;
+    this._turnRate = 0;
+    this._prevTargetYaw = 0;
+    this._swingBlend = 0;
+    this._swingPhase = 0;
+    this._crouchBlend = 0;
   }
 
   async load(glbUrl = 'assets/spiderman.glb') {
@@ -491,11 +497,21 @@ export class SpiderManCharacterController {
       } else if (horizSpeed > 1.2) {
         targetState = 'walk';
         animSpeed = THREE.MathUtils.clamp(horizSpeed / 8.5, 0.65, 1.4);
+      } else if (input.dive) {
+        // Explicit crouch/perch only when player holds crouch/dodge while grounded
+        targetState = 'perch';
       } else {
-        // Rooftop/high perch vs street idle
-        targetState = player.y > 12 ? 'perch' : 'idle';
+        // Stand tall & heroic on rooftops AND on streets (never stuck crouching!)
+        targetState = 'idle';
       }
     }
+
+    // Advance distance-synced walk/run/sprint stride phase (prevents foot sliding!)
+    if (player.onGround && horizSpeed > 0.8) {
+      const freq = horizSpeed > 38 ? 0.24 : (horizSpeed > 11 ? 0.30 : 0.42);
+      this._stridePhase = (this._stridePhase + horizSpeed * dt * freq) % (Math.PI * 2);
+    }
+    this._swingPhase = (this._swingPhase + dt * (1.8 + Math.min(2.4, totalSpeed / 70))) % (Math.PI * 2);
 
     this._setState(targetState, animSpeed);
 
@@ -506,8 +522,8 @@ export class SpiderManCharacterController {
     // --- Smooth Body Orientation & Momentum Reaction ---
     this._updateBodyOrientation(dt, player, input, horizSpeed, totalSpeed);
 
-    // --- Procedural Swing & IK Layers (post-AnimationMixer) ---
-    this._applyProceduralLayers(dt, player, input, horizSpeed, totalSpeed, hasRightRope, hasLeftRope);
+    // --- Procedural Swing, Locomotion & IK Layers (post-AnimationMixer) ---
+    this._applyProceduralLayers(dt, player, input, horizSpeed, totalSpeed, hasRightRope, hasLeftRope, targetState);
 
     // --- Material Wetness / Lighting Polish ---
     if (this.suitMaterial && env.wetness !== undefined) {
@@ -546,46 +562,47 @@ export class SpiderManCharacterController {
       targetYaw = Math.atan2(dx, dz);
       targetPitch = THREE.MathUtils.clamp(-Math.atan2(dy, h) * 0.55, -0.55, 0.45);
     } else if (player.rope || player.ropeLeft) {
-      // During swing: align body with swing velocity, pitch along arc, bank into turn!
+      // Iconic fluid Spider-Man swing arc orientation
       if (horizSpeed > 2) {
         targetYaw = Math.atan2(player.vx, player.vz);
       }
       const rope = player.rope || player.ropeLeft;
       const rdx = rope.ax - player.x;
-      const rdy = rope.ay - player.y;
       const rdz = rope.az - player.z;
-      const rLen = Math.hypot(rdx, rdy, rdz) || 1;
+      const rLen = Math.hypot(rdx, rope.ay - player.y, rdz) || 1;
 
-      // Tangential climb/drop pitch: diving down into arc pitches forward, sweeping upward arches back
-      const vertRatio = THREE.MathUtils.clamp(player.vy / Math.max(25, totalSpeed), -0.8, 0.8);
-      targetPitch = THREE.MathUtils.clamp(-vertRatio * 0.42 + 0.18, -0.38, 0.52);
+      // Sweeping arc pitch: dives forward gracefully on descent, opens chest upward on ascent
+      const vertRatio = THREE.MathUtils.clamp(player.vy / Math.max(28, totalSpeed), -0.85, 0.85);
+      targetPitch = THREE.MathUtils.clamp(-vertRatio * 0.48 + 0.10, -0.44, 0.56);
 
-      // Lateral bank toward the anchor side (centripetal lean!)
+      // Centripetal banking lean into the rope tension & turn direction
       const leftX = Math.cos(targetYaw);
       const leftZ = -Math.sin(targetYaw);
       const latAnchor = (rdx * leftX + rdz * leftZ) / rLen;
-      targetBank = THREE.MathUtils.clamp(latAnchor * 0.55 * Math.min(1, totalSpeed / 55), -0.55, 0.55);
+      targetBank = THREE.MathUtils.clamp(latAnchor * 0.62 * Math.min(1, totalSpeed / 50), -0.58, 0.58);
     } else if (!player.onGround) {
       if (horizSpeed > 2) targetYaw = Math.atan2(player.vx, player.vz);
       if (input.dive) {
-        targetPitch = THREE.MathUtils.clamp(-player.vy * 0.004, 0.15, 0.45);
+        targetPitch = THREE.MathUtils.clamp(-player.vy * 0.0045, 0.22, 0.58);
       } else {
         targetPitch = THREE.MathUtils.clamp(-player.vy * 0.003, -0.25, 0.30);
       }
-      // Subtle air-steer banking
-      targetBank = THREE.MathUtils.clamp(-input.moveX * 0.22, -0.25, 0.25);
+      targetBank = THREE.MathUtils.clamp(-input.moveX * 0.24, -0.26, 0.26);
     } else {
       if (horizSpeed > 1.2) {
         targetYaw = Math.atan2(player.vx, player.vz);
       }
-      targetPitch = THREE.MathUtils.clamp(horizSpeed * 0.004, 0, 0.18);
-      targetBank = 0;
+      // Subtle confident athletic lean + banking into sharp turns while running
+      targetPitch = THREE.MathUtils.clamp(horizSpeed * 0.0022, 0, 0.11);
+      targetBank = THREE.MathUtils.clamp(this._turnRate * 0.10 * Math.min(1, horizSpeed / 20), -0.20, 0.20);
     }
 
-    // Shortest-angle yaw lerp
+    // Shortest-angle yaw lerp & smoothed turn-rate estimate for running lean
     let diff = targetYaw - this.smoothYaw;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
+    const rawTurn = THREE.MathUtils.clamp(diff / Math.max(0.016, dt), -6, 6);
+    this._turnRate = THREE.MathUtils.lerp(this._turnRate, rawTurn, 1 - Math.pow(0.001, dt));
     const yawRate = 1 - Math.pow(0.0005, dt);
     this.smoothYaw += diff * yawRate;
 
@@ -596,22 +613,99 @@ export class SpiderManCharacterController {
     this.modelPivot.rotation.order = 'YXZ';
     this.modelPivot.rotation.set(this.smoothPitch, this.smoothYaw, this.smoothBank);
 
-    // Impact squash on heavy landing
+    // Impact squash on heavy landing + smooth vertical stride bob when walking/running
     let landDip = 0;
     if (this.landingTimer > 0) {
       landDip = Math.sin((this.landingTimer / (0.24 + this.landingIntensity * 0.24)) * Math.PI) * -0.45 * this.landingIntensity;
     }
+    let strideBob = 0;
+    if (player.onGround && horizSpeed > 1.2 && !player.combatMove && !input.dive) {
+      const amp = horizSpeed > 38 ? 0.16 : (horizSpeed > 11 ? 0.11 : 0.05);
+      strideBob = Math.abs(Math.sin(this._stridePhase)) * amp;
+    }
     if (this.modelGroup) {
-      this.modelGroup.position.y = FOOT_OFFSET_Y + landDip;
+      this.modelGroup.position.y = FOOT_OFFSET_Y + landDip + strideBob;
     }
   }
 
-  _applyProceduralLayers(dt, player, input, horizSpeed, totalSpeed, hasRightRope, hasLeftRope) {
+  _setBoneEuler(name, rx, ry, rz) {
+    const b = this.bones[name];
+    if (!b) return;
+    this._e1.set(rx, ry, rz, 'XYZ');
+    b.quaternion.setFromEuler(this._e1);
+  }
+
+  _applyLocomotionPolish(targetState, horizSpeed) {
+    // Replaces stiff/out-of-phase GLB walk/run/sprint keyframes with smooth,
+    // distance-synced athletic Spider-Man biomechanics!
+    const p = this._stridePhase;
+    const s = Math.sin(p);
+    const c = Math.cos(p);
+
+    if (targetState === 'walk') {
+      const k = THREE.MathUtils.clamp(horizSpeed / 10, 0.5, 1.0);
+      this._setBoneEuler('Hips', 0.03, 0.06 * s * k, 0.025 * c * k);
+      this._setBoneEuler('Spine', 0.04, -0.05 * s * k, 0);
+      this._setBoneEuler('Spine2', 0.04, -0.07 * s * k, 0);
+      this._setBoneEuler('Neck', -0.04, 0, 0);
+      this._setBoneEuler('Head', -0.05, 0.04 * s * k, 0);
+
+      // Opposite-phase relaxed arm swing (Left leg +Z forward = Right arm +Z forward!)
+      // Remember GLB convention: LeftArm ry=-fwd, RightArm ry=+fwd
+      this._setBoneEuler('LeftArm', 0.06, 0.34 * s * k, -0.84);
+      this._setBoneEuler('LeftForeArm', 0, -0.22 - 0.18 * Math.max(0, -s) * k, 0);
+      this._setBoneEuler('RightArm', 0.06, 0.34 * s * k, 0.84);
+      this._setBoneEuler('RightForeArm', 0, 0.22 + 0.18 * Math.max(0, s) * k, 0);
+
+      // Smooth stride with rear-knee recovery bend
+      this._setBoneEuler('LeftUpLeg', -0.44 * s * k - 0.05, 0, 0.02);
+      this._setBoneEuler('LeftLeg', 0.06 + 0.58 * Math.max(0, s) * k, 0, 0);
+      this._setBoneEuler('LeftFoot', 0.18 * s * k, 0, 0);
+
+      this._setBoneEuler('RightUpLeg', 0.44 * s * k - 0.05, 0, -0.02);
+      this._setBoneEuler('RightLeg', 0.06 + 0.58 * Math.max(0, -s) * k, 0, 0);
+      this._setBoneEuler('RightFoot', -0.18 * s * k, 0, 0);
+    } else if (targetState === 'run' || targetState === 'sprint') {
+      const sp = targetState === 'sprint' ? 1.0 : 0.72;
+      this._setBoneEuler('Hips', 0.10 + 0.08 * sp, 0.10 * s * sp, 0.04 * c * sp);
+      this._setBoneEuler('Spine', 0.11 + 0.08 * sp, -0.09 * s * sp, 0);
+      this._setBoneEuler('Spine2', 0.10 + 0.07 * sp, -0.12 * s * sp, 0);
+      this._setBoneEuler('Neck', -0.12 * sp, 0, 0);
+      this._setBoneEuler('Head', -0.14 * sp, 0.05 * s * sp, 0);
+
+      // Athletic runner's 90° elbow drive (crisp forward/back, zero wild flailing!)
+      const armAmp = 0.65 * sp;
+      const elbowL = 0.92 + 0.28 * sp;
+      this._setBoneEuler('LeftArm', 0.12, armAmp * s, -0.78);
+      this._setBoneEuler('LeftForeArm', 0, -elbowL, 0);
+      this._setBoneEuler('RightArm', 0.12, armAmp * s, 0.78);
+      this._setBoneEuler('RightForeArm', 0, elbowL, 0);
+
+      // Powerful forward knee drive + natural heel-kick recovery
+      const legAmp = 0.72 + 0.26 * sp;
+      const kneeKick = 0.98 + 0.32 * sp;
+      this._setBoneEuler('LeftUpLeg', -legAmp * s - 0.14 * sp, 0, 0.03);
+      this._setBoneEuler('LeftLeg', 0.14 + kneeKick * Math.max(0, Math.sin(p + 0.65)), 0, 0);
+      this._setBoneEuler('LeftFoot', 0.22 * s * sp, 0, 0);
+
+      this._setBoneEuler('RightUpLeg', legAmp * s - 0.14 * sp, 0, -0.03);
+      this._setBoneEuler('RightLeg', 0.14 + kneeKick * Math.max(0, Math.sin(p + Math.PI + 0.65)), 0, 0);
+      this._setBoneEuler('RightFoot', -0.22 * s * sp, 0, 0);
+    }
+  }
+
+  _applyProceduralLayers(dt, player, input, horizSpeed, totalSpeed, hasRightRope, hasLeftRope, targetState) {
     if (!this.bones.Hips) return;
 
     this.modelPivot.updateMatrixWorld(true);
 
-    // 1. Dynamic Swing Torso / Leg / Arm IK Reaction
+    // 0. Override GLB Walk / Run / Sprint with crisp distance-synced athletic cycle
+    if (player.onGround && !player.combatMove && !player.wipe &&
+        (targetState === 'walk' || targetState === 'run' || targetState === 'sprint')) {
+      this._applyLocomotionPolish(targetState, horizSpeed);
+    }
+
+    // 1. Dynamic Swing Torso / Arm IK Reaction
     const wantRightIK = (hasRightRope && (this.swingArmSide === 'R' || hasLeftRope)) || !!player.zip;
     const wantLeftIK = hasLeftRope || (hasRightRope && this.swingArmSide === 'L') || !!player.zip;
 
@@ -622,38 +716,56 @@ export class SpiderManCharacterController {
     if (wantRightIK) {
       const target = player.zip ? player.zip : player.rope;
       this._aimArmTowardAnchor('RightArm', 'RightForeArm', target, this._ikWeightR, -1);
-    } else if (this._ikWeightR > 0.02) {
-      // Smooth release fade handled by mixer + fading weight
     }
-
     if (wantLeftIK) {
       const target = player.zip ? player.zip : (player.ropeLeft || player.rope);
       this._aimArmTowardAnchor('LeftArm', 'LeftForeArm', target, this._ikWeightL, 1);
     }
 
-    // 2. Dynamic Leg Trail & Tuck during Swing
+    // 2. Iconic Asymmetric Spider-Man Swing Pose (tucked front knee, swept trailing leg, free arm counterbalance!)
     if (hasRightRope || hasLeftRope) {
-      const upRatio = THREE.MathUtils.clamp(player.vy / 55, -1, 1);
-      const speedFactor = THREE.MathUtils.clamp(totalSpeed / 95, 0, 1);
-      // Forward/downward -> trail legs back (+rx); Upward swing -> tuck knees (-rx)
-      const hipAddX = upRatio > 0 ? -0.45 * upRatio : 0.35 * speedFactor * (-upRatio + 0.3);
-      const kneeAddX = upRatio > 0 ? 0.55 * upRatio : -0.25 * speedFactor;
+      const upRatio = THREE.MathUtils.clamp(player.vy / 58, -1, 1);
+      const speedFactor = THREE.MathUtils.clamp(totalSpeed / 100, 0, 1);
+      const sway = Math.sin(this._swingPhase) * 0.09;
+      const isLeft = (this.swingArmSide === 'L' && !hasLeftRope);
 
-      for (const [upName, lowName] of [['LeftUpLeg', 'LeftLeg'], ['RightUpLeg', 'RightLeg']]) {
-        const upB = this.bones[upName];
-        const lowB = this.bones[lowName];
-        if (upB) {
-          this._q1.setFromAxisAngle(this._v1.set(1, 0, 0), hipAddX);
-          upB.quaternion.multiply(this._q1);
+      // Lead knee tucks high opposite the web arm; trailing leg arches dynamically behind!
+      const tuckHip = -0.92 - Math.max(0, upRatio) * 0.28 + sway;
+      const tuckKnee = 1.38 + Math.max(0, upRatio) * 0.22;
+      const trailHip = 0.22 + speedFactor * 0.28 - upRatio * 0.25 - sway;
+      const trailKnee = 0.42 + speedFactor * 0.25;
+
+      if (isLeft) {
+        this._setBoneEuler('RightUpLeg', tuckHip, -0.10, -0.10);
+        this._setBoneEuler('RightLeg', tuckKnee, 0, 0);
+        this._setBoneEuler('LeftUpLeg', trailHip, 0.10, 0.10);
+        this._setBoneEuler('LeftLeg', trailKnee, 0, 0);
+        // Counterbalance free RIGHT arm sweeping out/back smoothly
+        if (!hasRightRope) {
+          this._setBoneEuler('RightArm', 0.28 + sway, -0.35, 0.42);
+          this._setBoneEuler('RightForeArm', 0, 0.55, 0);
         }
-        if (lowB) {
-          this._q1.setFromAxisAngle(this._v1.set(1, 0, 0), kneeAddX);
-          lowB.quaternion.multiply(this._q1);
+      } else {
+        this._setBoneEuler('LeftUpLeg', tuckHip, 0.10, 0.10);
+        this._setBoneEuler('LeftLeg', tuckKnee, 0, 0);
+        this._setBoneEuler('RightUpLeg', trailHip, -0.10, -0.10);
+        this._setBoneEuler('RightLeg', trailKnee, 0, 0);
+        // Counterbalance free LEFT arm sweeping out/back smoothly
+        if (!hasLeftRope) {
+          this._setBoneEuler('LeftArm', 0.28 - sway, 0.35, -0.42);
+          this._setBoneEuler('LeftForeArm', 0, -0.55, 0);
         }
+      }
+
+      // Dynamic chest twist into the swing arc
+      if (this.bones.Spine2) {
+        const twist = (isLeft ? -0.18 : 0.18) + sway * 0.3;
+        this._q1.setFromAxisAngle(this._up, twist);
+        this.bones.Spine2.quaternion.multiply(this._q1);
       }
     }
 
-    // 3. Head Look-Ahead toward Velocity / Camera Aim
+    // 3. Head Look-Ahead toward Velocity / Swing Arc
     if (this.bones.Head && !player.trickType && player.wipe <= 0) {
       const lookYaw = THREE.MathUtils.clamp(
         Math.atan2(player.vx, player.vz) - this.smoothYaw,
@@ -661,7 +773,7 @@ export class SpiderManCharacterController {
         0.55
       );
       if (totalSpeed > 5) {
-        this._q1.setFromAxisAngle(this._up, lookYaw * 0.45);
+        this._q1.setFromAxisAngle(this._up, lookYaw * 0.48);
         this.bones.Head.quaternion.multiply(this._q1);
       }
     }
@@ -751,14 +863,14 @@ export class SpiderManCharacterController {
 
     // Target quaternion rotating bind-pose arm vector to desired anchor direction
     this._q1.setFromUnitVectors(this._v3, this._v2);
-    // Blend with the AnimationMixer pose
-    armBone.quaternion.slerp(this._q1, THREE.MathUtils.clamp(weight * 0.82, 0, 0.88));
+    // Blend smoothly with AnimationMixer pose (keep natural slight elbow bend instead of locked stick!)
+    armBone.quaternion.slerp(this._q1, THREE.MathUtils.clamp(weight * 0.78, 0, 0.84));
 
-    // Straighten forearm slightly under rope tension
     const foreArm = this.bones[foreArmName];
     if (foreArm) {
-      this._q2.set(0, 0, 0, 1);
-      foreArm.quaternion.slerp(this._q2, weight * 0.7);
+      this._e1.set(0, sideSign * -0.14, 0, 'XYZ');
+      this._q2.setFromEuler(this._e1);
+      foreArm.quaternion.slerp(this._q2, weight * 0.48);
     }
   }
 

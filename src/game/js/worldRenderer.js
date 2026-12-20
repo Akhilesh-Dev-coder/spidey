@@ -554,6 +554,10 @@ export class UnifiedWorldRenderer {
     this.webLines = [this._createWebMesh(), this._createWebMesh()];
     this.webLines.forEach(w => this.scene.add(w.group));
 
+    // 8. Sleek dynamic air-slipstream wind trails behind Spider-Man's wrists at high speed
+    this.airTrails = [this._createAirTrail(), this._createAirTrail()];
+    this.airTrails.forEach(t => this.scene.add(t.line));
+
     this._tmpMat4 = new THREE.Matrix4();
     this._tmpPos = new THREE.Vector3();
     this._tmpQuat = new THREE.Quaternion();
@@ -647,6 +651,53 @@ export class UnifiedWorldRenderer {
     group.add(splat);
 
     return { group, segments, splat, segs };
+  }
+
+  _createAirTrail() {
+    const N = 16;
+    const positions = new Float32Array(N * 3);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.LineBasicMaterial({
+      color: 0xe6f2ff,
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false,
+    });
+    const line = new THREE.Line(geo, mat);
+    line.frustumCulled = false;
+    return { line, geo, mat, positions, N, initialized: false };
+  }
+
+  _updateAirTrail(idx, originArr, speed, active) {
+    const tr = this.airTrails[idx];
+    const targetOp = active ? THREE.MathUtils.clamp((speed - 42) / 95, 0, 0.55) : 0;
+    tr.mat.opacity = THREE.MathUtils.lerp(tr.mat.opacity, targetOp, 0.18);
+    if (tr.mat.opacity < 0.01 || !originArr) {
+      tr.line.visible = false;
+      tr.initialized = false;
+      return;
+    }
+    tr.line.visible = true;
+    const p = tr.positions;
+    if (!tr.initialized) {
+      for (let i = 0; i < tr.N; i++) {
+        p[i * 3] = originArr[0];
+        p[i * 3 + 1] = originArr[1];
+        p[i * 3 + 2] = originArr[2];
+      }
+      tr.initialized = true;
+    } else {
+      for (let i = tr.N - 1; i > 0; i--) {
+        p[i * 3] = p[(i - 1) * 3];
+        p[i * 3 + 1] = p[(i - 1) * 3 + 1];
+        p[i * 3 + 2] = p[(i - 1) * 3 + 2];
+      }
+      p[0] = originArr[0];
+      p[1] = originArr[1];
+      p[2] = originArr[2];
+    }
+    tr.geo.attributes.position.needsUpdate = true;
   }
 
   _updateWebLine(slotIdx, fromArr, toArr, elapsed, speed, maxSpd, isZip) {
@@ -866,21 +917,24 @@ export class UnifiedWorldRenderer {
 
     // --- Update Web Lines (from actual character wrist origins!) ---
     const spd = Math.hypot(player.vx, player.vy, player.vz);
+    const airFast = !player.onGround && (Boolean(player.rope || player.ropeLeft || player.zip) || spd > 65);
+    this._updateAirTrail(0, webOrigins.left, spd, airFast);
+    this._updateAirTrail(1, webOrigins.right, spd, airFast);
     if (player.zip) {
-      this._updateWebLine(0, webOrigins.right, [player.zip.ax, player.zip.ay, player.zip.az], player.zipTime || 0, spd, 180, true);
-      this._updateWebLine(1, webOrigins.left, [player.zip.ax, player.zip.ay, player.zip.az], player.zipTime || 0, spd, 180, true);
+      this._updateWebLine(0, webOrigins.right, [player.zip.ax, player.zip.ay, player.zip.az], player.zipTime || 0, spd, 220, true);
+      this._updateWebLine(1, webOrigins.left, [player.zip.ax, player.zip.ay, player.zip.az], player.zipTime || 0, spd, 220, true);
     } else {
       if (player.rope) {
         const primaryOrigin = webOrigins.primarySide === 'L' ? webOrigins.left : webOrigins.right;
-        this._updateWebLine(0, primaryOrigin, [player.rope.ax, player.rope.ay, player.rope.az], player.ropeTime || 0, spd, 180, false);
+        this._updateWebLine(0, primaryOrigin, [player.rope.ax, player.rope.ay, player.rope.az], player.ropeTime || 0, spd, 220, false);
       } else {
         this.webLines[0].group.visible = false;
       }
 
       if (player.ropeLeft) {
-        this._updateWebLine(1, webOrigins.left, [player.ropeLeft.ax, player.ropeLeft.ay, player.ropeLeft.az], player.ropeLeftTime || 0, spd, 180, false);
+        this._updateWebLine(1, webOrigins.left, [player.ropeLeft.ax, player.ropeLeft.ay, player.ropeLeft.az], player.ropeLeftTime || 0, spd, 220, false);
       } else if (combatWebBeam) {
-        this._updateWebLine(1, webOrigins.right, [combatWebBeam.toX, combatWebBeam.toY, combatWebBeam.toZ], 0.02, 120, 180, true);
+        this._updateWebLine(1, webOrigins.right, [combatWebBeam.toX, combatWebBeam.toY, combatWebBeam.toZ], 0.02, 140, 220, true);
       } else {
         this.webLines[1].group.visible = false;
       }
