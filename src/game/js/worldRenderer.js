@@ -554,9 +554,9 @@ export class UnifiedWorldRenderer {
     this.webLines = [this._createWebMesh(), this._createWebMesh()];
     this.webLines.forEach(w => this.scene.add(w.group));
 
-    // 8. Sleek dynamic air-slipstream wind trails behind Spider-Man's wrists at high speed
+    // 8. Sleek tapered translucent air-slipstream ribbons behind Spider-Man's wrists at high speed
     this.airTrails = [this._createAirTrail(), this._createAirTrail()];
-    this.airTrails.forEach(t => this.scene.add(t.line));
+    this.airTrails.forEach(t => this.scene.add(t.mesh));
 
     this._tmpMat4 = new THREE.Matrix4();
     this._tmpPos = new THREE.Vector3();
@@ -654,50 +654,86 @@ export class UnifiedWorldRenderer {
   }
 
   _createAirTrail() {
-    const N = 16;
-    const positions = new Float32Array(N * 3);
+    const N = 14;
+    const positions = new Float32Array(N * 2 * 3);
+    const alphas = new Float32Array(N * 2);
+    const indices = [];
+    for (let i = 0; i < N - 1; i++) {
+      const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+      indices.push(a, b, c, b, d, c);
+    }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const mat = new THREE.LineBasicMaterial({
-      color: 0xe6f2ff,
+    geo.setAttribute('aAlpha', new THREE.BufferAttribute(alphas, 1));
+    geo.setIndex(indices);
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { uOpacity: { value: 0.0 } },
+      vertexShader: `
+        attribute float aAlpha;
+        varying float vA;
+        void main() {
+          vA = aAlpha;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }`,
+      fragmentShader: `
+        uniform float uOpacity;
+        varying float vA;
+        void main() {
+          gl_FragColor = vec4(0.92, 0.96, 1.0, vA * uOpacity);
+        }`,
       transparent: true,
-      opacity: 0.0,
       depthWrite: false,
+      side: THREE.DoubleSide,
     });
-    const line = new THREE.Line(geo, mat);
-    line.frustumCulled = false;
-    return { line, geo, mat, positions, N, initialized: false };
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    const history = Array.from({ length: N }, () => [0, 0, 0]);
+    return { mesh, geo, mat, positions, alphas, history, N, initialized: false };
   }
 
   _updateAirTrail(idx, originArr, speed, active) {
     const tr = this.airTrails[idx];
-    const targetOp = active ? THREE.MathUtils.clamp((speed - 42) / 95, 0, 0.55) : 0;
-    tr.mat.opacity = THREE.MathUtils.lerp(tr.mat.opacity, targetOp, 0.18);
-    if (tr.mat.opacity < 0.01 || !originArr) {
-      tr.line.visible = false;
+    const targetOp = active ? THREE.MathUtils.clamp((speed - 55) / 110, 0, 0.42) : 0;
+    tr.mat.uniforms.uOpacity.value = THREE.MathUtils.lerp(tr.mat.uniforms.uOpacity.value, targetOp, 0.16);
+    if (tr.mat.uniforms.uOpacity.value < 0.01 || !originArr) {
+      tr.mesh.visible = false;
       tr.initialized = false;
       return;
     }
-    tr.line.visible = true;
-    const p = tr.positions;
+    tr.mesh.visible = true;
+    const h = tr.history;
     if (!tr.initialized) {
       for (let i = 0; i < tr.N; i++) {
-        p[i * 3] = originArr[0];
-        p[i * 3 + 1] = originArr[1];
-        p[i * 3 + 2] = originArr[2];
+        h[i][0] = originArr[0];
+        h[i][1] = originArr[1];
+        h[i][2] = originArr[2];
       }
       tr.initialized = true;
     } else {
       for (let i = tr.N - 1; i > 0; i--) {
-        p[i * 3] = p[(i - 1) * 3];
-        p[i * 3 + 1] = p[(i - 1) * 3 + 1];
-        p[i * 3 + 2] = p[(i - 1) * 3 + 2];
+        h[i][0] = h[i - 1][0];
+        h[i][1] = h[i - 1][1];
+        h[i][2] = h[i - 1][2];
       }
-      p[0] = originArr[0];
-      p[1] = originArr[1];
-      p[2] = originArr[2];
+      h[0][0] = originArr[0];
+      h[0][1] = originArr[1];
+      h[0][2] = originArr[2];
+    }
+
+    const pos = tr.positions;
+    const al = tr.alphas;
+    for (let i = 0; i < tr.N; i++) {
+      const t = 1 - i / (tr.N - 1);
+      const halfW = 0.28 * t;
+      const x = h[i][0], y = h[i][1], z = h[i][2];
+      const o = i * 6;
+      pos[o]     = x; pos[o + 1] = y + halfW; pos[o + 2] = z;
+      pos[o + 3] = x; pos[o + 4] = y - halfW; pos[o + 5] = z;
+      al[i * 2] = t * t;
+      al[i * 2 + 1] = t * t;
     }
     tr.geo.attributes.position.needsUpdate = true;
+    tr.geo.attributes.aAlpha.needsUpdate = true;
   }
 
   _updateWebLine(slotIdx, fromArr, toArr, elapsed, speed, maxSpd, isZip) {

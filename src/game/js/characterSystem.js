@@ -705,7 +705,56 @@ export class SpiderManCharacterController {
       this._applyLocomotionPolish(targetState, horizSpeed);
     }
 
-    // 1. Dynamic Swing Torso / Arm IK Reaction
+    // 1. Update smooth swing blend so entering/exiting swings never snaps!
+    const isSwinging = hasRightRope || hasLeftRope;
+    const swingLerp = 1 - Math.pow(0.001, dt);
+    this._swingBlend = THREE.MathUtils.lerp(this._swingBlend, isSwinging ? 1.0 : 0.0, swingLerp);
+
+    // 2. Subtle dynamic leg trail & slight heroic asymmetry during swing (blended smoothly on top of GLB Swing clip!)
+    if (this._swingBlend > 0.01) {
+      const upRatio = THREE.MathUtils.clamp(player.vy / 65, -1, 1);
+      const speedFactor = THREE.MathUtils.clamp(totalSpeed / 110, 0, 1);
+      const sway = Math.sin(this._swingPhase) * 0.04;
+      const b = this._swingBlend;
+      const isLeft = (this.swingArmSide === 'L' && !hasLeftRope);
+
+      // Gentle chest alignment BEFORE arm IK so wrist stays glued to web line!
+      if (this.bones.Spine2) {
+        const twist = (isLeft ? -0.10 : 0.10) * b;
+        this._q1.setFromAxisAngle(this._up, twist);
+        this.bones.Spine2.quaternion.multiply(this._q1);
+      }
+
+      // Smooth momentum reaction on top of the GLB Swing / SwingLeft pose (zero pretzel overwrite!)
+      const leadHip = (-0.28 * Math.max(0, upRatio) + 0.16 * speedFactor * Math.max(0, -upRatio) + sway) * b;
+      const leadKnee = (0.28 * Math.max(0, upRatio) - 0.10 * speedFactor * Math.max(0, -upRatio)) * b;
+      const trailHip = (0.22 * speedFactor + 0.12 * Math.max(0, -upRatio) - sway) * b;
+      const trailKnee = (0.14 * speedFactor) * b;
+
+      const leadUp = isLeft ? 'RightUpLeg' : 'LeftUpLeg';
+      const leadLow = isLeft ? 'RightLeg' : 'LeftLeg';
+      const trailUp = isLeft ? 'LeftUpLeg' : 'RightUpLeg';
+      const trailLow = isLeft ? 'LeftLeg' : 'RightLeg';
+
+      if (this.bones[leadUp]) {
+        this._q1.setFromAxisAngle(this._v1.set(1, 0, 0), leadHip);
+        this.bones[leadUp].quaternion.multiply(this._q1);
+      }
+      if (this.bones[leadLow]) {
+        this._q1.setFromAxisAngle(this._v1.set(1, 0, 0), leadKnee);
+        this.bones[leadLow].quaternion.multiply(this._q1);
+      }
+      if (this.bones[trailUp]) {
+        this._q1.setFromAxisAngle(this._v1.set(1, 0, 0), trailHip);
+        this.bones[trailUp].quaternion.multiply(this._q1);
+      }
+      if (this.bones[trailLow]) {
+        this._q1.setFromAxisAngle(this._v1.set(1, 0, 0), trailKnee);
+        this.bones[trailLow].quaternion.multiply(this._q1);
+      }
+    }
+
+    // 3. Arm IK AFTER Spine2 update so the web-shooting hand tracks the exact anchor cleanly!
     const wantRightIK = (hasRightRope && (this.swingArmSide === 'R' || hasLeftRope)) || !!player.zip;
     const wantLeftIK = hasLeftRope || (hasRightRope && this.swingArmSide === 'L') || !!player.zip;
 
@@ -720,49 +769,6 @@ export class SpiderManCharacterController {
     if (wantLeftIK) {
       const target = player.zip ? player.zip : (player.ropeLeft || player.rope);
       this._aimArmTowardAnchor('LeftArm', 'LeftForeArm', target, this._ikWeightL, 1);
-    }
-
-    // 2. Iconic Asymmetric Spider-Man Swing Pose (tucked front knee, swept trailing leg, free arm counterbalance!)
-    if (hasRightRope || hasLeftRope) {
-      const upRatio = THREE.MathUtils.clamp(player.vy / 58, -1, 1);
-      const speedFactor = THREE.MathUtils.clamp(totalSpeed / 100, 0, 1);
-      const sway = Math.sin(this._swingPhase) * 0.09;
-      const isLeft = (this.swingArmSide === 'L' && !hasLeftRope);
-
-      // Lead knee tucks high opposite the web arm; trailing leg arches dynamically behind!
-      const tuckHip = -0.92 - Math.max(0, upRatio) * 0.28 + sway;
-      const tuckKnee = 1.38 + Math.max(0, upRatio) * 0.22;
-      const trailHip = 0.22 + speedFactor * 0.28 - upRatio * 0.25 - sway;
-      const trailKnee = 0.42 + speedFactor * 0.25;
-
-      if (isLeft) {
-        this._setBoneEuler('RightUpLeg', tuckHip, -0.10, -0.10);
-        this._setBoneEuler('RightLeg', tuckKnee, 0, 0);
-        this._setBoneEuler('LeftUpLeg', trailHip, 0.10, 0.10);
-        this._setBoneEuler('LeftLeg', trailKnee, 0, 0);
-        // Counterbalance free RIGHT arm sweeping out/back smoothly
-        if (!hasRightRope) {
-          this._setBoneEuler('RightArm', 0.28 + sway, -0.35, 0.42);
-          this._setBoneEuler('RightForeArm', 0, 0.55, 0);
-        }
-      } else {
-        this._setBoneEuler('LeftUpLeg', tuckHip, 0.10, 0.10);
-        this._setBoneEuler('LeftLeg', tuckKnee, 0, 0);
-        this._setBoneEuler('RightUpLeg', trailHip, -0.10, -0.10);
-        this._setBoneEuler('RightLeg', trailKnee, 0, 0);
-        // Counterbalance free LEFT arm sweeping out/back smoothly
-        if (!hasLeftRope) {
-          this._setBoneEuler('LeftArm', 0.28 - sway, 0.35, -0.42);
-          this._setBoneEuler('LeftForeArm', 0, -0.55, 0);
-        }
-      }
-
-      // Dynamic chest twist into the swing arc
-      if (this.bones.Spine2) {
-        const twist = (isLeft ? -0.18 : 0.18) + sway * 0.3;
-        this._q1.setFromAxisAngle(this._up, twist);
-        this.bones.Spine2.quaternion.multiply(this._q1);
-      }
     }
 
     // 3. Head Look-Ahead toward Velocity / Swing Arc
