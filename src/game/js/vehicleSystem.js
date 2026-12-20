@@ -118,7 +118,7 @@ export class VehicleSystem {
     }
   }
 
-  updateTrafficAndRender(cars, dt, now, cam, ST) {
+  updateTrafficAndRender(cars, dt, now, cam, ST, AVE = 190) {
     // Advance city-wide intersection signal cycle (18s full cycle)
     this.signalCycle = (this.signalCycle + dt / 18.0) % 1.0;
     const zRed = this.signalCycle >= 0.46;
@@ -135,14 +135,14 @@ export class VehicleSystem {
       if (c.axis === 'z' && zRed) {
         const mod = ((c.z % ST) + ST) % ST;
         const distToStop = c.dir > 0 ? (ST - mod) : mod;
-        if (distToStop > 10 && distToStop < 20) {
+        if (distToStop > 16 && distToStop < 28) {
           targetSpd = 0;
           isBraking = true;
         }
       } else if (c.axis === 'x' && xRed) {
-        const mod = ((c.x % 150) + 150) % 150;
-        const distToStop = c.dir > 0 ? (150 - mod) : mod;
-        if (distToStop > 14 && distToStop < 24) {
+        const mod = ((c.x % AVE) + AVE) % AVE;
+        const distToStop = c.dir > 0 ? (AVE - mod) : mod;
+        if (distToStop > 24 && distToStop < 38) {
           targetSpd = 0;
           isBraking = true;
         }

@@ -141,7 +141,8 @@ varying vec2 vUV;
 uniform vec3 uTint, uCam, uFog;
 uniform float uMode, uEmis, uTime, uWetness, uLightning;
 uniform vec3 uSunDir, uSunCol, uAmbLow, uAmbHigh, uWinCol, uSunGlow;
-uniform float uWinLit;
+uniform vec4 uGrid;
+uniform float uWinLit, uIslZ;
 
 float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float hash3(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
@@ -302,21 +303,25 @@ void main(){
       float isPath = 1.0 - smoothstep(0.018, 0.032, pathWave);
       col = mix(col, vec3(0.24, 0.22, 0.19) * (amb + uSunCol * 0.5), isPath * 0.75);
     } else {
-      // Manhattan Avenue & Street asphalt coordinate frame (matches AVE=150, ST=62, curve=sin*72)
-      float posX = vW.x - sin(vW.z / 1891.0 * 1.35) * 72.0;
+      // Dynamic Manhattan Avenue & Street asphalt coordinate frame (matches AVE/ST/AVE_W/ST_W/ISL_Z)
+      float posX = vW.x - sin(vW.z / max(1.0, uIslZ) * 1.35) * 72.0;
       vec2 gridPt = vec2(posX, vW.z);
-      vec2 cell = vec2(150.0, 62.0);
+      vec2 cell = uGrid.xy;
       vec2 f = fract(gridPt / cell) - 0.5;
       vec2 aq = abs(f);
 
       // Base asphalt aggregate micro-texture + tire-track wear
       float agg = hash(floor(vW.xz * 1.85)) * 0.14 + hash(floor(vW.xz * 0.35)) * 0.08;
-      float tireWear = smoothstep(0.40, 0.44, aq.x) * (1.0 - smoothstep(0.44, 0.47, aq.x));
+      float halfAve = (uGrid.z * 0.5) / uGrid.x;
+      float halfSt = (uGrid.w * 0.5) / uGrid.y;
+      float aveEdge = 0.5 - halfAve;
+      float stEdge = 0.5 - halfSt;
+      float tireWear = smoothstep(aveEdge + 0.01, aveEdge + 0.04, aq.x) * (1.0 - smoothstep(aveEdge + 0.04, aveEdge + 0.07, aq.x));
       vec3 asphalt = vec3(0.088, 0.092, 0.102) * (0.85 + agg) * (1.0 - tireWear * 0.12);
 
       // Fine intersection detection
-      float inAve = step(0.39, aq.x);
-      float inSt = step(0.36, aq.y);
+      float inAve = step(aveEdge, aq.x);
+      float inSt = step(stEdge, aq.y);
       float isRoad = max(inAve, inSt);
       vec3 surf = mix(vec3(0.26, 0.26, 0.28), asphalt, isRoad);
 
@@ -327,21 +332,22 @@ void main(){
       }
 
       // Double yellow NYC centerline on avenues
-      float aveCenter = step(0.493, aq.x) * (1.0 - inSt);
-      float aveGap = step(0.497, aq.x);
+      float aveCenter = step(0.494, aq.x) * (1.0 - inSt);
+      float aveGap = step(0.498, aq.x);
       surf = mix(surf, vec3(0.90, 0.68, 0.14), aveCenter * (1.0 - aveGap) * 0.90);
 
       // Dashed white lane dividers on avenues
-      float laneMark = (step(0.442, aq.x) * step(aq.x, 0.447)) * (1.0 - inSt) * step(0.45, fract(gridPt.y * 0.12));
+      float lanePos = 0.5 - halfAve * 0.5;
+      float laneMark = (step(lanePos - 0.0025, aq.x) * step(aq.x, lanePos + 0.0025)) * (1.0 - inSt) * step(0.45, fract(gridPt.y * 0.10));
       surf = mix(surf, vec3(0.80, 0.81, 0.83), laneMark * 0.72);
 
       // Yellow centerline on cross-streets
-      float stCenter = step(0.486, aq.y) * (1.0 - inAve);
+      float stCenter = step(0.488, aq.y) * (1.0 - inAve);
       surf = mix(surf, vec3(0.86, 0.64, 0.14), stCenter * 0.80);
 
       // Crisp zebra crosswalks at all 4 sides of every intersection
-      float cwX = step(0.39, aq.x) * step(aq.x, 0.485) * step(0.30, aq.y) * step(aq.y, 0.36);
-      float cwZ = step(0.36, aq.y) * step(aq.y, 0.475) * step(0.33, aq.x) * step(aq.x, 0.39);
+      float cwX = step(aveEdge, aq.x) * step(aq.x, 0.488) * step(stEdge - 0.048, aq.y) * step(aq.y, stEdge);
+      float cwZ = step(stEdge, aq.y) * step(aq.y, 0.480) * step(aveEdge - 0.042, aq.x) * step(aq.x, aveEdge);
       float barsX = step(0.45, fract(gridPt.x * 0.42)) * cwX;
       float barsZ = step(0.45, fract(gridPt.y * 0.42)) * cwZ;
       surf = mix(surf, vec3(0.86, 0.87, 0.88), max(barsX, barsZ) * 0.85);
@@ -381,7 +387,7 @@ void main(){
 
   // Smooth exponential aerial perspective fading gracefully into horizon color
   float d = length(vW - uCam);
-  float fogAmt = clamp(1.0 - exp(-d * 0.00068), 0.0, 1.0);
+  float fogAmt = clamp(1.0 - exp(-d * 0.00046), 0.0, 1.0);
   // Warmer sunward horizon scattering
   float sunAlign = pow(max(0.0, dot(-V, L)), 4.0);
   vec3 fogCol = mix(uFog, uFog + uSunGlow * 0.22, sunAlign * (1.0 - uWetness * 0.78));
@@ -417,8 +423,8 @@ export class UnifiedWorldRenderer {
     this.renderer.toneMappingExposure = 1.12;
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(70, 1, 0.7, 7500);
-    this.fog = new THREE.FogExp2(0x7c8ea4, 0.00068);
+    this.camera = new THREE.PerspectiveCamera(70, 1, 0.7, 9500);
+    this.fog = new THREE.FogExp2(0x7c8ea4, 0.00046);
     this.scene.fog = this.fog;
 
     // Shared shader uniforms across world meshes
@@ -434,6 +440,8 @@ export class UnifiedWorldRenderer {
       uWinLit: { value: 1.0 },
       uWinCol: { value: new THREE.Vector3(1.0, 0.78, 0.42) },
       uSunGlow: { value: new THREE.Vector3(0.85, 0.47, 0.17) },
+      uGrid: { value: new THREE.Vector4(190, 84, 62, 38) },
+      uIslZ: { value: 2562 },
       uWetness: { value: 0.0 },
       uLightning: { value: 0.0 },
     };
@@ -577,6 +585,8 @@ export class UnifiedWorldRenderer {
         uWinLit: this.sharedUniforms.uWinLit,
         uWinCol: this.sharedUniforms.uWinCol,
         uSunGlow: this.sharedUniforms.uSunGlow,
+        uGrid: this.sharedUniforms.uGrid,
+        uIslZ: this.sharedUniforms.uIslZ,
         uWetness: this.sharedUniforms.uWetness,
         uLightning: this.sharedUniforms.uLightning,
       },
@@ -702,7 +712,7 @@ export class UnifiedWorldRenderer {
   renderFrame(state) {
     const {
       now, cam, player, todCurrent, game, tokens, bp,
-      groundHeightBelowPlayer, webOrigins, combatWebBeam, targetDpr
+      groundHeightBelowPlayer, cityGrid, webOrigins, combatWebBeam, targetDpr
     } = state;
 
     const aspect = this.resize(targetDpr);
@@ -741,6 +751,10 @@ export class UnifiedWorldRenderer {
     this.sharedUniforms.uWinLit.value = todCurrent.winLit;
     this.sharedUniforms.uWinCol.value.fromArray(todCurrent.winCol);
     this.sharedUniforms.uSunGlow.value.fromArray(todCurrent.sunGlow);
+    if (cityGrid) {
+      this.sharedUniforms.uGrid.value.set(cityGrid.ave, cityGrid.st, cityGrid.aveW, cityGrid.stW);
+      this.sharedUniforms.uIslZ.value = cityGrid.islZ;
+    }
     this.sharedUniforms.uWetness.value = game.wetness || 0.0;
     this.sharedUniforms.uLightning.value = game.lightningFlash || 0.0;
 
@@ -763,7 +777,7 @@ export class UnifiedWorldRenderer {
 
     // Sync Three.js FogExp2 to match horizon haze smoothly
     this.fog.color.setRGB(todCurrent.fog[0], todCurrent.fog[1], todCurrent.fog[2]);
-    this.fog.density = 0.00062 + (game.wetness || 0) * 0.00045;
+    this.fog.density = 0.00046 + (game.wetness || 0) * 0.00038;
 
     // --- Sync PBR Three.js Lights for Spider-Man, Vehicles, NPCs & City Props ---
     const sd = this.sharedUniforms.uSunDir.value;

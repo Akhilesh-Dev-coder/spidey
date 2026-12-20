@@ -932,12 +932,12 @@ function emitHumanoid(x,y,z,yaw,s,bc,hc,aL,aR,lL,lR,lean){
 }
 
 /* ============= 5. MANHATTAN: island, grid, landmarks ============= */
-const AVE=150;          // avenue spacing (X) — avenues run north-south
-const ST=62;            // street spacing (Z) — cross-streets, much closer
-const AVE_W=38, ST_W=24;
+const AVE=190;          // avenue spacing (X) — wider, cinematic swinging canyons
+const ST=84;            // street spacing (Z) — spacious cross-streets
+const AVE_W=62, ST_W=38;
 let NAVE=9, NST=62;
-let ISL_Z=(NST-1)*ST/2;        // island half-length  (~1891)
-let ISL_X=(NAVE-1)*AVE/2;      // island half-width   (~600)
+let ISL_Z=(NST-1)*ST/2;        // island half-length  (~2562)
+let ISL_X=(NAVE-1)*AVE/2;      // island half-width   (~760)
 
 /** Island centreline drifts, mimicking Manhattan's tilt. */
 const centreX=z=>Math.sin(z/ISL_Z*1.35)*72;
@@ -989,12 +989,12 @@ function nearBuildings(x,z,r){
 
 /** Hand-placed towers so the skyline has recognisable anchors. */
 const LANDMARKS=[
-  {name:'Empire State', x:-60,  z:-120, w:74, d:74, h:372, spire:120, col:[.20,.21,.26]},
-  {name:'Chrysler',     x: 210, z:-330, w:56, d:56, h:296, spire:104, col:[.23,.22,.20]},
-  {name:'432 Park',     x:-140, z: 300, w:34, d:34, h:404, spire:16,  col:[.26,.26,.29]},
-  {name:'MetLife',      x: 118, z:-232, w:112,d:56, h:242, spire:0,   col:[.19,.20,.24]},
-  {name:'One WTC',      x: -30, z:-1520,w:60, d:60, h:398, spire:96,  col:[.21,.24,.30]},
-  {name:'Rockefeller',  x:-208, z:-46,  w:86, d:52, h:262, spire:0,   col:[.20,.19,.22]}
+  {name:'Empire State', x:-80,  z:-160, w:86, d:86, h:540, spire:160, col:[.20,.21,.26]},
+  {name:'Chrysler',     x: 270, z:-420, w:66, d:66, h:440, spire:140, col:[.23,.22,.20]},
+  {name:'432 Park',     x:-180, z: 400, w:40, d:40, h:580, spire:24,  col:[.26,.26,.29]},
+  {name:'MetLife',      x: 160, z:-300, w:126,d:64, h:360, spire:0,   col:[.19,.20,.24]},
+  {name:'One WTC',      x: -40, z:-1980,w:72, d:72, h:570, spire:140, col:[.21,.24,.30]},
+  {name:'Rockefeller',  x:-260, z:-60,  w:96, d:60, h:390, spire:0,   col:[.20,.19,.22]}
 ];
 
 function buildWorld(){
@@ -1279,12 +1279,12 @@ function hurtPlayer(dmg) {
 
 /* ============== 7. PLAYER PHYSICS ============== */
 const PH={
-  grav:-64, maxSpd:180, jump:42,
-  airSteer:52, thrust:34, reel:60, payout:46,
-  minRope:28, range:300,
-  rad:2.5, run:36, drag:0.13,
-  zipRange:260, zipSpeed:150,
-  wipeSpeed:96          // wall impact above this = wipeout (no death)
+  grav:-64, maxSpd:220, jump:46,
+  airSteer:58, thrust:38, reel:68, payout:52,
+  minRope:32, range:400,
+  rad:2.5, run:38, drag:0.11,
+  zipRange:350, zipSpeed:185,
+  wipeSpeed:110         // wall impact above this = wipeout (no death)
 };
 let player, cam;
 
@@ -2521,7 +2521,7 @@ function render(now, dt = 0.016){
   character.getWebOrigins(_webLeftOrigin, _webRightOrigin);
 
   /* ---- Detailed Instanced Vehicles, Articulated NPCs & Living Environment FX ---- */
-  vehicleSys.updateTrafficAndRender(cars, game.running ? dt : 0.008, now, cam, ST);
+  vehicleSys.updateTrafficAndRender(cars, game.running ? dt : 0.008, now, cam, ST, AVE);
   npcSys.updateAndRender(peds, pedPos, game.running ? dt : 0.008, now, cam, player);
   envFX.update(game.running ? dt : 0.016, now, cam, vehicleSys.signalCycle);
 
@@ -2568,6 +2568,7 @@ function render(now, dt = 0.016){
     tokens,
     bp,
     groundHeightBelowPlayer: player.groundY,
+    cityGrid: { ave: AVE, st: ST, aveW: AVE_W, stW: ST_W, islZ: ISL_Z },
     webOrigins: {
       left: _webLeftOrigin,
       right: _webRightOrigin,

@@ -163,12 +163,12 @@ export class EnvironmentFX {
       this.group.add(h);
       this.helicopters.push({
         group: h, mainRotor, tailRotor, rLight,
-        rx: 280 + i * 165,
-        rz: 520 + i * 260,
-        alt: 235 + i * 75,
+        rx: 380 + i * 210,
+        rz: 680 + i * 320,
+        alt: 360 + i * 110,
         speed: 0.08 + i * 0.025,
         phase: i * 2.1,
-        centerZ: -380 + i * 260,
+        centerZ: -460 + i * 340,
       });
     }
   }

@@ -392,10 +392,10 @@ export function buildManhattanCity(cfg) {
       // Raised concrete sidewalk slab with subtle curb lip
       pushBox(arr, cx, 0.16, bz, bw + 6.8, 0.32, bd + 6.8, 0.28, 0.28, 0.30, false);
 
-      const dMid = Math.hypot(cx * 1.4, bz + 150) / 900;
-      const dFin = Math.hypot(cx * 1.4, bz + 1520) / 700;
+      const dMid = Math.hypot(cx * 1.25, bz + 200) / 1200;
+      const dFin = Math.hypot(cx * 1.25, bz + 1980) / 900;
       const boost = Math.max(0, 1 - Math.min(dMid, dFin));
-      const tall = lerp(46, 305, Math.pow(boost, 0.85));
+      const tall = lerp(75, 480, Math.pow(boost, 0.80));
 
       // Ornate streetlamps, traffic signals, hydrants, trash bins, newspaper boxes & trees
       const corners = [
@@ -489,7 +489,7 @@ export function buildManhattanCity(cfg) {
       // Split ~58% of blocks into two buildings with a genuine navigable ALLEY between them!
       const splitBlock = rnd() < 0.58;
       if (splitBlock) {
-        const alleyW = 9.0 + rnd() * 3.0;
+        const alleyW = 11.5 + rnd() * 4.0;
         const wEach = (bw - alleyW) * 0.5;
         const ox1 = -(alleyW * 0.5 + wEach * 0.5);
         const ox2 =  (alleyW * 0.5 + wEach * 0.5);
@@ -504,7 +504,7 @@ export function buildManhattanCity(cfg) {
         for (const ox of [ox1, ox2]) {
           if (!onLand(cx + ox, bz)) continue;
           const d = bd * (0.82 + rnd() * 0.14);
-          const h = clamp(tall * (0.36 + rnd() * 1.05), 22, 315);
+          const h = clamp(tall * (0.42 + rnd() * 1.05), 38, 480);
           const cat = pickCategory(h, rnd);
           buildArchitecturalBuilding(cx + ox, bz, wEach, d, h, cat);
         }
@@ -512,12 +512,12 @@ export function buildManhattanCity(cfg) {
         if (!onLand(cx, bz)) continue;
         const w = bw * (0.84 + rnd() * 0.12);
         const d = bd * (0.82 + rnd() * 0.14);
-        const h = clamp(tall * (0.42 + rnd() * 1.15), 24, 335);
+        const h = clamp(tall * (0.48 + rnd() * 1.12), 42, 520);
         const cat = pickCategory(h, rnd);
         buildArchitecturalBuilding(cx, bz, w, d, h, cat);
         // Place occasional construction crane on tall midtown towers
-        if (h > 175 && craneCount < 5 && rnd() < 0.14) {
-          addConstructionCrane(cx + w * 0.18, h, bz, 44 + rnd() * 18, 42 + rnd() * 20);
+        if (h > 250 && craneCount < 6 && rnd() < 0.16) {
+          addConstructionCrane(cx + w * 0.18, h, bz, 50 + rnd() * 20, 48 + rnd() * 24);
           craneCount++;
         }
       }
@@ -690,16 +690,16 @@ export function buildManhattanCity(cfg) {
 
   /* ---------- 5. Distant Waterfront Skyline Silhouette (Brooklyn / NJ Shores) ---------- */
   for (const shoreSide of [-1, 1]) {
-    for (let z = -ISL_Z * 1.15; z <= ISL_Z * 1.15; z += 110 + rnd() * 60) {
-      const distX = ISL_X * 1.85 + 660 + rnd() * 420;
+    for (let z = -ISL_Z * 1.15; z <= ISL_Z * 1.15; z += 130 + rnd() * 70) {
+      const distX = ISL_X * 1.85 + 780 + rnd() * 480;
       const sx = shoreSide * distX;
-      const sw = 42 + rnd() * 75;
-      const sd = 42 + rnd() * 68;
-      const sh = 38 + Math.pow(rnd(), 1.4) * 210;
-      const cat = (rnd() < 0.4) ? 6 : ((rnd() < 0.7) ? 3 : 2);
+      const sw = 54 + rnd() * 90;
+      const sd = 54 + rnd() * 82;
+      const sh = 65 + Math.pow(rnd(), 1.3) * 320;
+      const cat = (rnd() < 0.45) ? 6 : ((rnd() < 0.72) ? 3 : 2);
       pushBox(arr, sx, sh * 0.5, z, sw, sh, sd, 0.22, 0.25, 0.30, true, undefined, cat);
-      if (sh > 130 && rnd() < 0.5) {
-        pushBox(arr, sx, sh + 16, z, sw * 0.58, 32, sd * 0.58, 0.26, 0.29, 0.34, true, undefined, cat);
+      if (sh > 180 && rnd() < 0.55) {
+        pushBox(arr, sx, sh + 22, z, sw * 0.58, 44, sd * 0.58, 0.26, 0.29, 0.34, true, undefined, cat);
       }
     }
   }
@@ -736,8 +736,8 @@ export function buildManhattanCity(cfg) {
 
 function pickCategory(h, rnd) {
   const n = rnd();
-  if (h > 235) return n < 0.45 ? 6 : (n < 0.80 ? 3 : 9);
-  if (h > 145) return n < 0.48 ? 2 : 6;
-  if (h < 46)  return n < 0.45 ? 7 : (n < 0.8 ? 4 : 8);
+  if (h > 340) return n < 0.48 ? 6 : (n < 0.80 ? 3 : 9);
+  if (h > 210) return n < 0.48 ? 2 : 6;
+  if (h < 72)  return n < 0.45 ? 7 : (n < 0.8 ? 4 : 8);
   return n < 0.30 ? 5 : (n < 0.65 ? 1 : 8);
 }
