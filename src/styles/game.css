@@ -4,14 +4,14 @@
     --dark:#0a0c10; --text:#f4f4f5;
   }
   *{margin:0;padding:0;box-sizing:border-box}
-  html,body{height:100%;overflow:hidden;background:#000}
+  html,body{height:100%;height:100dvh;overflow:hidden;background:#000;overscroll-behavior:none;touch-action:none;-webkit-tap-highlight-color:transparent}
   body{
     display:flex;align-items:center;justify-content:center;
     font-family:"Outfit",system-ui,-apple-system,sans-serif;color:var(--text);
     user-select:none;-webkit-user-select:none;
   }
-  #stage{position:relative;width:100vw;height:100vh;overflow:hidden;background:#000}
-  canvas#cv{display:block;width:100%;height:100%}
+  #stage{position:relative;width:100vw;width:100dvw;height:100vh;height:100dvh;overflow:hidden;background:#000;touch-action:none}
+  canvas#cv{display:block;width:100%;height:100%;touch-action:none}
 
   /* ============ HUD ============ */
   #hud{position:absolute;inset:0;pointer-events:none;
@@ -220,6 +220,8 @@
     -webkit-backdrop-filter: blur(12px);
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+    overscroll-behavior: contain;
     pointer-events: auto;
   }
   #ov.hidden { display: none; }
@@ -399,6 +401,25 @@
   #portraitOverlay .portrait-cta:active {
     transform: scale(0.95);
   }
+  #portraitOverlay .portrait-skip {
+    margin-top: 12px;
+    background: rgba(255, 255, 255, 0.08);
+    color: rgba(255, 255, 255, 0.85);
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    border-radius: 24px;
+    padding: 9px 18px;
+    font-family: inherit;
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    cursor: pointer;
+  }
+  #portraitOverlay .portrait-skip:active {
+    background: rgba(255, 255, 255, 0.18);
+  }
+  #portraitOverlay.dismissed {
+    display: none !important;
+  }
 
   /* Display rotate overlay on mobile in portrait mode */
   @media (orientation: portrait) and (max-width: 1024px) {
@@ -423,108 +444,146 @@
   /* Mobile Quick Top Access Bar */
   #mobileTopBar {
     position: absolute;
-    top: max(14px, env(safe-area-inset-top));
+    top: max(8px, env(safe-area-inset-top));
     left: 50%;
     transform: translateX(-50%);
     display: flex;
-    gap: 10px;
+    gap: 6px;
     pointer-events: auto;
     z-index: 950;
   }
   .top-bar-btn {
-    background: rgba(10, 14, 22, 0.65);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    border: 1px solid rgba(158, 193, 255, 0.22);
-    border-radius: 20px;
+    background: rgba(10, 14, 22, 0.78);
+    border: 1px solid rgba(158, 193, 255, 0.24);
+    border-radius: 18px;
     color: #fff;
-    padding: 6px 14px;
+    padding: 6px 11px;
     font-family: inherit;
-    font-size: 0.68rem;
+    font-size: 0.62rem;
     font-weight: 800;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.06em;
     display: flex;
     align-items: center;
-    gap: 6px;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
-    touch-action: none;
+    gap: 5px;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+    touch-action: manipulation;
     cursor: pointer;
-    transition: background 0.15s, transform 0.1s;
+    transition: background 0.12s, transform 0.08s;
   }
   .top-bar-btn:active {
     transform: scale(0.92);
-    background: rgba(230, 57, 70, 0.85);
-    border-color: rgba(255, 255, 255, 0.4);
+    background: rgba(230, 57, 70, 0.9);
+    border-color: rgba(255, 255, 255, 0.45);
   }
   .top-bar-btn svg {
     display: block;
+    width: 14px;
+    height: 14px;
     stroke: var(--cyan);
   }
   .top-bar-btn:active svg {
     stroke: #fff;
   }
 
+  /* Disable heavy real-time WebGL blur passes on touch devices for smooth FPS */
+  .touch-device #stateBox,
+  .touch-device #mapBox,
+  .touch-device #scoreBox,
+  .touch-device #spdBox,
+  .touch-device #alertMsg,
+  .touch-device #bossBarBox,
+  .touch-device #modelLoader {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: rgba(10, 14, 22, 0.72);
+  }
+  .touch-device #ov {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: rgba(7, 10, 16, 0.97);
+  }
+  .touch-device #ovCta {
+    animation: none;
+    background: linear-gradient(135deg, var(--red), #b91c1c);
+    color: #fff;
+    padding: 13px 26px;
+    border-radius: 999px;
+    border: 1.5px solid rgba(255, 255, 255, 0.35);
+    font-weight: 800;
+    letter-spacing: 0.1em;
+    box-shadow: 0 6px 24px rgba(230, 57, 70, 0.55);
+    margin: 8px 0 4px;
+    position: sticky;
+    bottom: max(10px, env(safe-area-inset-bottom));
+    z-index: 5;
+  }
+  .touch-device #modelLoader {
+    bottom: auto;
+    top: max(48px, calc(env(safe-area-inset-top) + 42px));
+    padding: 5px 12px;
+    font-size: 0.60rem;
+  }
+
   /* Joystick Base */
   #joystickBase {
     position: absolute;
-    left: max(35px, env(safe-area-inset-left));
-    bottom: max(35px, env(safe-area-inset-bottom));
-    width: 110px;
-    height: 110px;
-    background: radial-gradient(circle, rgba(255, 255, 255, 0.08) 0%, rgba(10, 14, 22, 0.5) 100%);
-    border: 2px solid rgba(142, 202, 230, 0.3);
+    left: max(22px, env(safe-area-inset-left));
+    bottom: max(18px, env(safe-area-inset-bottom));
+    width: 104px;
+    height: 104px;
+    background: radial-gradient(circle, rgba(255, 255, 255, 0.08) 0%, rgba(10, 14, 22, 0.58) 100%);
+    border: 2px solid rgba(142, 202, 230, 0.36);
     border-radius: 50%;
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
     pointer-events: auto;
     display: flex;
     align-items: center;
     justify-content: center;
     touch-action: none;
-    box-shadow: 0 0 20px rgba(0, 0, 0, 0.5), inset 0 0 15px rgba(142, 202, 230, 0.15);
+    box-shadow: 0 0 14px rgba(0, 0, 0, 0.45);
     transition: opacity 0.15s ease-out;
   }
   #joystickRing {
     position: absolute;
     inset: 10px;
-    border: 1px dashed rgba(255, 255, 255, 0.2);
+    border: 1px dashed rgba(255, 255, 255, 0.22);
     border-radius: 50%;
     pointer-events: none;
   }
   #joystickKnob {
-    width: 48px;
-    height: 48px;
-    background: radial-gradient(circle at 35% 35%, #ff5252, #b71c1c); /* Glowing Spider Red */
-    border: 1.5px solid rgba(255, 255, 255, 0.6);
+    width: 44px;
+    height: 44px;
+    background: radial-gradient(circle at 35% 35%, #ff5252, #b71c1c);
+    border: 1.5px solid rgba(255, 255, 255, 0.65);
     border-radius: 50%;
-    box-shadow: 0 4px 14px rgba(230, 57, 70, 0.6), inset 0 2px 4px rgba(255, 255, 255, 0.4);
+    box-shadow: 0 3px 12px rgba(230, 57, 70, 0.6);
     pointer-events: none;
+    will-change: transform;
   }
 
-  /* Touch Action Buttons Group (Ergonomic Thumb Arc) */
+  /* Touch Action Buttons Group (Compact 3x3 Thumb Cluster — all 7 buttons explicitly placed) */
   #touchButtons {
     position: absolute;
-    right: max(30px, env(safe-area-inset-right));
-    bottom: max(30px, env(safe-area-inset-bottom));
+    right: max(16px, env(safe-area-inset-right));
+    bottom: max(14px, env(safe-area-inset-bottom));
     display: grid;
-    grid-template-areas: 
-      ".     zip   dodge"
+    grid-template-columns: repeat(3, 52px);
+    grid-template-areas:
+      "web   cntr  zip"
       "punch trick dodge"
       "swing swing swing";
-    gap: 10px;
+    gap: 8px;
     pointer-events: auto;
+    touch-action: none;
   }
   .t-btn {
-    width: 54px;
-    height: 54px;
-    background: rgba(10, 14, 22, 0.65);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    border: 1.5px solid rgba(255, 255, 255, 0.18);
+    width: 52px;
+    height: 52px;
+    background: rgba(10, 14, 22, 0.72);
+    border: 1.5px solid rgba(255, 255, 255, 0.24);
     border-radius: 50%;
     color: #fff;
     font-family: inherit;
-    font-size: 0.64rem;
+    font-size: 0.56rem;
     font-weight: 800;
     letter-spacing: 0.04em;
     display: flex;
@@ -532,95 +591,181 @@
     align-items: center;
     justify-content: center;
     gap: 2px;
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
     touch-action: none;
     user-select: none;
     -webkit-user-select: none;
     cursor: pointer;
-    transition: transform 0.1s, background 0.15s, border-color 0.15s;
+    transition: transform 0.08s, background 0.12s, border-color 0.12s;
   }
   .t-btn svg {
     display: block;
+    width: 17px;
+    height: 17px;
     stroke: var(--cyan);
-    transition: stroke 0.15s;
+    pointer-events: none;
+  }
+  .t-btn span {
+    pointer-events: none;
+    line-height: 1;
   }
   .t-btn:active, .t-btn.active {
     transform: scale(0.90);
-    background: rgba(230, 57, 70, 0.85) !important;
-    border-color: rgba(255, 255, 255, 0.6) !important;
-    box-shadow: 0 0 18px rgba(230, 57, 70, 0.7);
+    background: rgba(230, 57, 70, 0.9) !important;
+    border-color: rgba(255, 255, 255, 0.7) !important;
+    box-shadow: 0 0 14px rgba(230, 57, 70, 0.75);
   }
   .t-btn:active svg, .t-btn.active svg {
     stroke: #fff !important;
   }
-  #btnAttack { grid-area: punch; }
-  #btnDodge { grid-area: dodge; }
-  #btnTrick { grid-area: trick; background: rgba(255, 179, 71, 0.2); border-color: rgba(255, 179, 71, 0.35); }
+  #btnWebShot { grid-area: web; background: rgba(226, 232, 240, 0.14); border-color: rgba(226, 232, 240, 0.4); }
+  #btnWebShot svg { stroke: #f8fafc; }
+  #btnCounter { grid-area: cntr; background: rgba(251, 191, 36, 0.14); border-color: rgba(251, 191, 36, 0.4); }
+  #btnCounter svg { stroke: var(--gold); }
+  #btnCounter.ready {
+    background: rgba(251, 191, 36, 0.85);
+    border-color: #fff;
+    color: #000;
+    box-shadow: 0 0 18px rgba(251, 191, 36, 0.95);
+    animation: pls 0.45s ease-in-out infinite;
+  }
+  #btnCounter.ready svg { stroke: #000; }
+  #btnAttack { grid-area: punch; background: rgba(230, 57, 70, 0.25); border-color: rgba(230, 57, 70, 0.55); }
+  #btnAttack svg { stroke: #ff8b8b; }
+  #btnDodge { grid-area: dodge; background: rgba(56, 189, 248, 0.18); border-color: rgba(56, 189, 248, 0.45); }
+  #btnTrick { grid-area: trick; background: rgba(255, 179, 71, 0.18); border-color: rgba(255, 179, 71, 0.42); }
   #btnTrick svg { stroke: var(--gold); }
-  #btnZip { grid-area: zip; background: rgba(142, 202, 230, 0.2); border-color: rgba(142, 202, 230, 0.35); }
+  #btnZip { grid-area: zip; background: rgba(142, 202, 230, 0.2); border-color: rgba(142, 202, 230, 0.45); }
   #btnZip svg { stroke: var(--cyan); }
   #btnSwing {
     grid-area: swing;
     width: 100%;
-    height: 60px;
-    border-radius: 30px;
-    background: linear-gradient(135deg, rgba(29, 78, 216, 0.85), rgba(30, 58, 138, 0.9)); /* Spider blue */
-    border: 2px solid rgba(142, 202, 230, 0.4);
-    font-size: 0.82rem;
-    letter-spacing: 0.08em;
+    height: 52px;
+    border-radius: 26px;
+    background: linear-gradient(135deg, rgba(29, 78, 216, 0.9), rgba(30, 58, 138, 0.94));
+    border: 2px solid rgba(142, 202, 230, 0.5);
+    font-size: 0.78rem;
+    letter-spacing: 0.1em;
     flex-direction: row;
     gap: 8px;
-    grid-column: 1 / -1;
-    box-shadow: 0 6px 24px rgba(29, 78, 216, 0.5);
+    box-shadow: 0 4px 18px rgba(29, 78, 216, 0.55);
   }
   #btnSwing svg {
+    width: 20px;
+    height: 20px;
     stroke: #fff;
   }
   #btnSwing:active, #btnSwing.active {
-    background: linear-gradient(135deg, rgba(230, 57, 70, 0.95), rgba(185, 28, 28, 0.95)) !important;
+    background: linear-gradient(135deg, rgba(230, 57, 70, 0.96), rgba(185, 28, 28, 0.96)) !important;
   }
 
-  /* Mobile layout scaling for HUD elements in landscape mode */
-  @media (max-width: 960px) {
-    #scoreBox { left: max(16px, env(safe-area-inset-left)); bottom: auto; top: max(14px, env(safe-area-inset-top)); padding: 6px 12px; }
-    #scoreVal { font-size: 1.3rem; }
-    #spdBox { right: max(16px, env(safe-area-inset-right)); bottom: auto; top: max(14px, env(safe-area-inset-top)); padding: 6px 12px; }
-    #spdVal { font-size: 1.3rem; }
-    #spdWrap { height: 6px; }
-    #ret { width: 42px; height: 42px; }
-    
-    #stateBox { 
-      display: block !important; 
-      position: absolute; 
-      left: max(16px, env(safe-area-inset-left)); 
-      top: 86px; 
-      padding: 6px 10px; 
-      width: 120px; 
-      font-size: 0.52rem; 
+  /* Compact non-overlapping HUD for phones & small viewports */
+  @media (max-width: 960px), (max-height: 520px) {
+    #stateBox {
+      left: max(10px, env(safe-area-inset-left));
+      top: max(8px, env(safe-area-inset-top));
+      padding: 5px 9px;
+      min-width: 108px;
+      width: auto;
+      line-height: 1.25;
       border-radius: 8px;
     }
-    #stateBox .lbl { font-size: 0.48rem; margin-top: 3px !important; }
+    #stateBox .lbl { font-size: 0.44rem; margin-top: 2px !important; letter-spacing: 0.12em; }
     #stateBox #hpWrap { height: 5px; margin-top: 2px; }
-    #stateMsg { font-size: 0.60rem; font-weight: 800; color: var(--cyan); }
-    
-    #mapBox { 
-      display: block !important; 
-      position: absolute; 
-      right: max(16px, env(safe-area-inset-right)); 
-      top: 86px; 
-      padding: 4px; 
+    #stateMsg { font-size: 0.56rem; font-weight: 800; color: var(--cyan); }
+
+    #scoreBox {
+      left: max(126px, calc(env(safe-area-inset-left) + 122px));
+      top: max(8px, env(safe-area-inset-top));
+      bottom: auto;
+      padding: 5px 9px;
       border-radius: 8px;
     }
-    #mm { width: 90px !important; height: 126px !important; display: block; border-radius: 6px; }
+    #scoreBox .lbl { font-size: 0.42rem; }
+    #scoreVal { font-size: 1.02rem; }
+    #comboVal { font-size: 0.58rem; margin-top: 1px; }
+
+    #spdBox {
+      right: max(10px, env(safe-area-inset-right));
+      top: max(8px, env(safe-area-inset-top));
+      bottom: auto;
+      padding: 5px 9px;
+      border-radius: 8px;
+    }
+    #spdVal { font-size: 1.05rem; line-height: 1.05; }
+    #spdVal small { font-size: 0.48rem; }
+    #spdWrap { width: 76px; height: 4px; margin-top: 4px; }
+
+    #mapBox {
+      right: max(10px, env(safe-area-inset-right));
+      top: max(48px, calc(env(safe-area-inset-top) + 42px));
+      padding: 3px;
+      border-radius: 7px;
+    }
+    #mm { width: 72px !important; height: 100px !important; border-radius: 5px; }
     #padState { display: none; }
-    
-    #joystickBase { left: max(25px, env(safe-area-inset-left)); bottom: max(20px, env(safe-area-inset-bottom)); width: 95px; height: 95px; }
-    #joystickKnob { width: 42px; height: 42px; }
-    #touchButtons { right: max(20px, env(safe-area-inset-right)); bottom: max(20px, env(safe-area-inset-bottom)); gap: 8px; }
-    .t-btn { width: 48px; height: 48px; font-size: 0.58rem; }
-    .t-btn svg { width: 17px; height: 17px; }
-    #btnSwing { height: 52px; font-size: 0.74rem; }
-    #btnSwing svg { width: 22px; height: 22px; }
+
+    #alertMsg {
+      top: max(46px, calc(env(safe-area-inset-top) + 40px));
+      font-size: 0.56rem;
+      padding: 4px 10px;
+      max-width: 58vw;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #bossBarBox {
+      top: max(72px, calc(env(safe-area-inset-top) + 66px));
+      width: min(260px, 46vw);
+      padding: 5px 10px;
+    }
+    #bossHeader { font-size: 0.56rem; }
+    #bossPhase { font-size: 0.52rem; }
+    #bossHpWrap { height: 6px; margin-top: 3px; }
+    #combatCue { font-size: 0.72rem; padding: 5px 12px; top: 30%; }
+    #targetHud { top: 62%; }
+    #ret { width: 32px; height: 32px; }
+
+    #joystickBase {
+      left: max(18px, env(safe-area-inset-left));
+      bottom: max(14px, env(safe-area-inset-bottom));
+      width: 92px;
+      height: 92px;
+    }
+    #joystickKnob { width: 38px; height: 38px; }
+
+    #touchButtons {
+      right: max(12px, env(safe-area-inset-right));
+      bottom: max(10px, env(safe-area-inset-bottom));
+      grid-template-columns: repeat(3, 46px);
+      gap: 6px;
+    }
+    .t-btn { width: 46px; height: 46px; font-size: 0.50rem; }
+    .t-btn svg { width: 15px; height: 15px; }
+    #btnSwing { height: 46px; font-size: 0.70rem; border-radius: 23px; }
+    #btnSwing svg { width: 18px; height: 18px; }
+  }
+
+  /* Extra-tight phones (short landscape like iPhone SE / Android 360px tall) */
+  @media (max-height: 410px) {
+    #mapBox { display: none; }
+    #scoreBox { display: none; }
+    #touchButtons { grid-template-columns: repeat(3, 42px); gap: 5px; }
+    .t-btn { width: 42px; height: 42px; font-size: 0.46rem; }
+    #btnSwing { height: 42px; font-size: 0.66rem; }
+    #joystickBase { width: 84px; height: 84px; }
+    #joystickKnob { width: 34px; height: 34px; }
+  }
+
+  /* Portrait fallback layout if user taps "Play in portrait anyway" */
+  @media (orientation: portrait) and (max-width: 720px) {
+    #scoreBox { left: auto; right: max(10px, env(safe-area-inset-right)); top: max(48px, calc(env(safe-area-inset-top) + 42px)); }
+    #spdBox { right: max(10px, env(safe-area-inset-right)); top: max(8px, env(safe-area-inset-top)); }
+    #mapBox { top: max(92px, calc(env(safe-area-inset-top) + 86px)); }
+    #mm { width: 64px !important; height: 90px !important; }
+    #mobileTopBar { top: max(8px, env(safe-area-inset-top)); }
+    #alertMsg { top: max(50px, calc(env(safe-area-inset-top) + 44px)); max-width: 78vw; }
+    #joystickBase { left: max(12px, env(safe-area-inset-left)); bottom: max(14px, env(safe-area-inset-bottom)); }
+    #touchButtons { right: max(12px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom)); }
   }
 
 #root{width:100%;height:100%}

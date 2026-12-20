@@ -7,6 +7,9 @@ export function PortraitOverlay() {
       <button id="portraitFsBtn" className="portrait-cta">
         📱 PLAY FULLSCREEN LANDSCAPE
       </button>
+      <button id="portraitSkipBtn" className="portrait-skip">
+        PLAY IN PORTRAIT ANYWAY
+      </button>
     </div>
   );
 }

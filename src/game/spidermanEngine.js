@@ -2373,7 +2373,7 @@ __listen(window, 'keyup',e=>{
     releaseLeftWeb();
   }
 });
-__listen(window, 'blur',()=>{for(const k in keys) keys[k]=false;});
+__listen(window, 'blur',()=>{for(const k in keys) keys[k]=false; __clearTouchInputs();});
 
 function pollKeys(dt){
   const kY = (keys['KeyW']?1:0)-(keys['KeyS']?1:0);
@@ -2639,6 +2639,9 @@ const game={running:false,hasStarted:false,score:0,tokens:0,speed:0,combo:1,comb
             last:0,raf:null,anchorReady:false,hud:0,
             zenMode:false,borderWrap:false,mapSize:'standard'};
 
+const isTouchDevice = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
+let __clearTouchInputs = () => {};
+
 function startNewGame(){
   game.score=0; game.tokens=0; game.combo=1; game.comboT=0;
   game.hp=100; game.hpT=99; game.kos=0; game.level=1;
@@ -2653,7 +2656,7 @@ function resumeGame(){
   el.ov.classList.add('hidden');
   game.last=performance.now();
   sfx.init();
-  if(document.pointerLockElement!==canvas&&canvas.requestPointerLock&&padIndex===null){
+  if(!isTouchDevice && document.pointerLockElement!==canvas&&canvas.requestPointerLock&&padIndex===null){
     try{
       const pl=canvas.requestPointerLock();
       if(pl&&pl.catch) pl.catch(()=>{});
@@ -2662,13 +2665,16 @@ function resumeGame(){
 }
 function pauseGame(){
   game.running=false;
+  __clearTouchInputs();
   el.ov.classList.remove('hidden');
   if(game.hasStarted){
-    el.ovCta.innerHTML='CLICK TO RESUME &nbsp;·&nbsp; OR PRESS KEYBOARD R TO RESTART';
+    el.ovCta.innerHTML = isTouchDevice
+      ? 'TAP TO RESUME'
+      : 'CLICK TO RESUME &nbsp;·&nbsp; OR PRESS KEYBOARD R TO RESTART';
   }
 }
 function start(){
-  toggleMobileFullscreen();
+  if (isTouchDevice && !game.hasStarted) toggleMobileFullscreen();
   if(game.hasStarted){
     resumeGame();
   } else {
@@ -2678,10 +2684,13 @@ function start(){
 }
 
 __listen(el.ov, 'click', e => {
-  const isSetting = e.target.closest('.settings-panel');
-  if (!isSetting && !game.running) {
-    start();
+  if (game.running) return;
+  if (isTouchDevice) {
+    if (e.target.closest('#ovCta')) start();
+    return;
   }
+  const isSetting = e.target.closest('.settings-panel');
+  if (!isSetting) start();
 });
 
 function updateHUD(dt){
@@ -2701,12 +2710,19 @@ function updateHUD(dt){
   const counterable = enemyMgr ? enemyMgr.findCounterableEnemy(player, 24) : null;
   const nearHostiles = liveEnemies.filter(e => e.state !== 'defeated' && Math.hypot(e.x - player.x, e.z - player.z) < 95).length;
 
+  const btnCounterEl = isTouchDevice ? document.getElementById('btnCounter') : null;
+  if (btnCounterEl) btnCounterEl.classList.toggle('ready', !!counterable);
+
   if (counterable) {
     el.alertMsg.classList.add('on');
-    el.alertMsg.textContent = '⚠ INCOMING ATTACK — PRESS V / △ TO COUNTER!';
+    el.alertMsg.textContent = isTouchDevice
+      ? '⚡ TAP CNTR TO COUNTER!'
+      : '⚠ INCOMING ATTACK — PRESS V / △ TO COUNTER!';
   } else if (nearHostiles > 0) {
     el.alertMsg.classList.add('on');
-    el.alertMsg.textContent = '⚠ ' + nearHostiles + ' HOSTILE' + (nearHostiles > 1 ? 'S' : '') + ' — E: PUNCH · C: LAUNCH · G: WEB · CTRL: DODGE';
+    el.alertMsg.textContent = isTouchDevice
+      ? '⚠ ' + nearHostiles + ' HOSTILE' + (nearHostiles > 1 ? 'S' : '') + ' NEARBY'
+      : '⚠ ' + nearHostiles + ' HOSTILE' + (nearHostiles > 1 ? 'S' : '') + ' — E: PUNCH · C: LAUNCH · G: WEB · CTRL: DODGE';
   } else if (missionSys && missionSys.crimes.length > 0) {
     const c = missionSys.crimes[0];
     const cd = Math.round(Math.hypot(c.x - player.x, c.z - player.z));
@@ -2895,110 +2911,78 @@ function lockLandscapeOrientation() {
   } catch(e) {}
 }
 
+let __resetJoystickUi = () => {};
+
 function setupMobileControls() {
-  const isTouch = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
-  if (!isTouch) return;
+  if (!isTouchDevice) return;
   document.body.classList.add('touch-device');
-  
+  el.ovCta.innerHTML = 'TAP TO PLAY';
+
   game.joyMode = localStorage.getItem('spidey_joy_mode') || 'dynamic';
   game.touchSens = parseFloat(localStorage.getItem('spidey_touch_sens') || '1.0');
-  
-  // Override resumeGame on touch device to bypass pointer lock requirement and trigger fullscreen
-  resumeGame = function() {
-    game.running = true;
-    el.ov.classList.add('hidden');
-    game.last = performance.now();
-    sfx.init();
-    toggleMobileFullscreen();
-  };
+
+  // Sync saved mobile preferences into settings UI buttons
+  document.querySelectorAll('#joyModeGroup .s-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.joy === game.joyMode);
+  });
+  document.querySelectorAll('#touchSensGroup .s-btn').forEach(b => {
+    b.classList.toggle('active', Math.abs(parseFloat(b.dataset.sens) - game.touchSens) < 0.05);
+  });
 
   const jBase = document.getElementById('joystickBase');
   const jKnob = document.getElementById('joystickKnob');
+  const topBar = document.getElementById('mobileTopBar');
+  const touchBtns = document.getElementById('touchButtons');
+  const portraitOverlay = document.getElementById('portraitOverlay');
   let jActiveTouchId = null;
   let jCenterX = 0;
   let jCenterY = 0;
-  
+  let dragTouchId = null;
+  let lastDragX = 0;
+  let lastDragY = 0;
+
   function resetJoystickPosition() {
-    if (game.joyMode === 'dynamic') {
-      jBase.style.position = 'absolute';
-      jBase.style.left = '35px';
-      jBase.style.bottom = '35px';
-      jBase.style.top = 'auto';
-      jBase.style.opacity = '0.5';
-    } else {
-      jBase.style.position = 'absolute';
-      jBase.style.left = '35px';
-      jBase.style.bottom = '35px';
-      jBase.style.top = 'auto';
-      jBase.style.opacity = '1';
+    jBase.style.left = '';
+    jBase.style.top = '';
+    jBase.style.bottom = '';
+    jBase.style.opacity = game.joyMode === 'dynamic' ? '0.45' : '1';
+  }
+  __resetJoystickUi = resetJoystickPosition;
+  resetJoystickPosition();
+
+  function clearTouchInputs() {
+    jActiveTouchId = null;
+    dragTouchId = null;
+    input.moveX = 0;
+    input.moveY = 0;
+    input.dragActive = false;
+    input.swingPressed = false;
+    input.dive = false;
+    input.touchDive = false;
+    input.reel = false;
+    input.touchReel = false;
+    jKnob.style.transform = 'translate(0px, 0px)';
+    resetJoystickPosition();
+    releaseWeb();
+    if (touchBtns) {
+      touchBtns.querySelectorAll('.t-btn.active').forEach(b => b.classList.remove('active'));
     }
   }
-  resetJoystickPosition();
-  
-  // Touch Start Handler for Dynamic or Fixed Joystick
-  __listen(window, 'touchstart', e => {
-    if (!game.running) return;
-    for (const t of e.changedTouches) {
-      if (jActiveTouchId !== null) break;
-      const isTopBar = document.getElementById('mobileTopBar') && document.getElementById('mobileTopBar').contains(t.target);
-      const isButtons = document.getElementById('touchButtons') && document.getElementById('touchButtons').contains(t.target);
-      const isSettings = document.querySelector('.settings-panel') && document.querySelector('.settings-panel').contains(t.target);
-      if (isTopBar || isButtons || isSettings) continue;
-      
-      const isLeftHalf = t.clientX < (window.innerWidth * 0.5);
-      const isDirectJoystick = jBase.contains(t.target);
-      
-      if ((game.joyMode === 'dynamic' && isLeftHalf) || (game.joyMode === 'fixed' && isDirectJoystick)) {
-        sfx.init();
-        if (game.joyMode === 'dynamic') {
-          jCenterX = t.clientX;
-          jCenterY = t.clientY;
-          jBase.style.left = (jCenterX - 55) + 'px';
-          jBase.style.top = (jCenterY - 55) + 'px';
-          jBase.style.bottom = 'auto';
-          jBase.style.opacity = '1';
-        } else {
-          const rect = jBase.getBoundingClientRect();
-          jCenterX = rect.left + rect.width / 2;
-          jCenterY = rect.top + rect.height / 2;
-        }
-        jActiveTouchId = t.identifier;
-        handleJoystickMove(t.clientX, t.clientY);
-        break;
-      }
-    }
-  }, {passive: true});
-  
-  __listen(window, 'touchmove', e => {
-    if (jActiveTouchId === null) return;
-    for (const t of e.touches) {
-      if (t.identifier === jActiveTouchId) {
-        handleJoystickMove(t.clientX, t.clientY);
-        break;
-      }
-    }
-  }, {passive: true});
-  
-  const handleJoystickEnd = e => {
-    if (jActiveTouchId === null) return;
-    for (const t of e.changedTouches) {
-      if (t.identifier === jActiveTouchId) {
-        jActiveTouchId = null;
-        jKnob.style.transform = 'translate(0px, 0px)';
-        input.moveX = 0;
-        input.moveY = 0;
-        resetJoystickPosition();
-        break;
-      }
-    }
-  };
-  __listen(window, 'touchend', handleJoystickEnd, {passive: true});
-  __listen(window, 'touchcancel', handleJoystickEnd, {passive: true});
-  
+  __clearTouchInputs = clearTouchInputs;
+
+  function isUiTarget(target) {
+    return (
+      (topBar && topBar.contains(target)) ||
+      (touchBtns && touchBtns.contains(target)) ||
+      (el.ov && el.ov.contains(target)) ||
+      (portraitOverlay && portraitOverlay.contains(target))
+    );
+  }
+
   function handleJoystickMove(clientX, clientY) {
     let dx = clientX - jCenterX;
     let dy = clientY - jCenterY;
-    const maxDist = 45;
+    const maxDist = Math.max(30, (jBase.offsetWidth || 92) * 0.42);
     const dist = Math.hypot(dx, dy);
     if (dist > maxDist) {
       dx = (dx / dist) * maxDist;
@@ -3008,65 +2992,93 @@ function setupMobileControls() {
     input.moveX = dx / maxDist;
     input.moveY = -dy / maxDist;
   }
-  
-  // Trackpad dragging camera look
-  let dragTouchId = null;
-  let lastDragX = 0;
-  let lastDragY = 0;
-  
+
+  // Combined touchstart: left half = joystick, right half = camera drag
   __listen(window, 'touchstart', e => {
     if (!game.running) return;
     sfx.init();
     for (const t of e.changedTouches) {
-      if (dragTouchId !== null) break;
-      const isTopBar = document.getElementById('mobileTopBar') && document.getElementById('mobileTopBar').contains(t.target);
-      const isJoystick = jBase.contains(t.target);
-      const isButtons = document.getElementById('touchButtons').contains(t.target);
-      const isSettings = document.querySelector('.settings-panel') && document.querySelector('.settings-panel').contains(t.target);
-      
-      const isRightHalf = t.clientX >= (window.innerWidth * 0.5);
+      if (isUiTarget(t.target)) continue;
+      const isLeftHalf = t.clientX < window.innerWidth * 0.5;
+      const isDirectJoystick = jBase.contains(t.target);
 
-      if (!isTopBar && !isJoystick && !isButtons && !isSettings && (isRightHalf || game.joyMode === 'fixed')) {
+      if (jActiveTouchId === null && ((game.joyMode === 'dynamic' && isLeftHalf) || (game.joyMode === 'fixed' && isDirectJoystick))) {
+        if (game.joyMode === 'dynamic') {
+          const halfW = (jBase.offsetWidth || 92) / 2;
+          const halfH = (jBase.offsetHeight || 92) / 2;
+          jCenterX = clamp(t.clientX, halfW + 6, window.innerWidth * 0.5 - 12);
+          jCenterY = clamp(t.clientY, halfH + 46, window.innerHeight - halfH - 6);
+          jBase.style.left = (jCenterX - halfW) + 'px';
+          jBase.style.top = (jCenterY - halfH) + 'px';
+          jBase.style.bottom = 'auto';
+          jBase.style.opacity = '1';
+        } else {
+          const rect = jBase.getBoundingClientRect();
+          jCenterX = rect.left + rect.width / 2;
+          jCenterY = rect.top + rect.height / 2;
+        }
+        jActiveTouchId = t.identifier;
+        handleJoystickMove(t.clientX, t.clientY);
+        continue;
+      }
+
+      if (dragTouchId === null && !isDirectJoystick && (!isLeftHalf || game.joyMode === 'fixed')) {
         dragTouchId = t.identifier;
         lastDragX = t.clientX;
         lastDragY = t.clientY;
         input.dragActive = true;
-        break;
+        input.mouseMoveTimer = 1.5;
       }
     }
   }, {passive: true});
-  
+
+  // Non-passive touchmove prevents browser scroll / pull-to-refresh / rubber-banding during play
   __listen(window, 'touchmove', e => {
-    if (dragTouchId === null) return;
+    if (!game.running) return;
+    let handled = false;
     for (const t of e.touches) {
-      if (t.identifier === dragTouchId) {
+      if (t.identifier === jActiveTouchId) {
+        handleJoystickMove(t.clientX, t.clientY);
+        handled = true;
+      } else if (t.identifier === dragTouchId) {
         const dx = t.clientX - lastDragX;
         const dy = t.clientY - lastDragY;
         const sens = game.touchSens || 1.0;
-        cam.yaw -= dx * 0.0065 * sens;
-        cam.pitch = clamp(cam.pitch - dy * 0.0055 * sens, -1.05, 0.95);
+        cam.yaw -= dx * 0.0068 * sens;
+        cam.pitch = clamp(cam.pitch - dy * 0.0052 * sens, -1.05, 0.95);
         lastDragX = t.clientX;
         lastDragY = t.clientY;
-        break;
+        input.mouseMoveTimer = 1.5;
+        handled = true;
       }
     }
-  }, {passive: true});
-  
-  const handleDragEnd = e => {
-    if (dragTouchId === null) return;
+    if (handled && e.cancelable) e.preventDefault();
+  }, {passive: false});
+
+  const handleTouchEnd = e => {
     for (const t of e.changedTouches) {
+      if (t.identifier === jActiveTouchId) {
+        jActiveTouchId = null;
+        jKnob.style.transform = 'translate(0px, 0px)';
+        input.moveX = 0;
+        input.moveY = 0;
+        resetJoystickPosition();
+      }
       if (t.identifier === dragTouchId) {
         dragTouchId = null;
         input.dragActive = false;
-        break;
+        input.mouseMoveTimer = 1.5;
       }
     }
   };
-  __listen(window, 'touchend', handleDragEnd, {passive: true});
-  __listen(window, 'touchcancel', handleDragEnd, {passive: true});
-  
+  __listen(window, 'touchend', handleTouchEnd, {passive: true});
+  __listen(window, 'touchcancel', handleTouchEnd, {passive: true});
+  __listen(document, 'visibilitychange', () => {
+    if (document.hidden) clearTouchInputs();
+  });
+
   // Haptic feedback helper
-  function triggerHaptic(ms = 18) {
+  function triggerHaptic(ms = 16) {
     if (navigator.vibrate) {
       try { navigator.vibrate(ms); } catch(err) {}
     }
@@ -3077,30 +3089,23 @@ function setupMobileControls() {
     const btn = document.getElementById(id);
     if (!btn) return;
     __listen(btn, 'touchstart', e => {
-      e.preventDefault();
+      if (e.cancelable) e.preventDefault();
+      e.stopPropagation();
       sfx.init();
-      triggerHaptic(20);
+      triggerHaptic(18);
       btn.classList.add('active');
       if (pressFn) pressFn();
-    });
-    if (releaseFn) {
-      __listen(btn, 'touchend', e => {
-        e.preventDefault();
-        btn.classList.remove('active');
-        releaseFn();
-      });
-      __listen(btn, 'touchcancel', e => {
-        btn.classList.remove('active');
-        releaseFn();
-      });
-    } else {
-      __listen(btn, 'touchend', e => {
-        e.preventDefault();
-        btn.classList.remove('active');
-      });
-    }
+    }, {passive: false});
+    const endFn = e => {
+      if (e.cancelable) e.preventDefault();
+      e.stopPropagation();
+      btn.classList.remove('active');
+      if (releaseFn) releaseFn();
+    };
+    __listen(btn, 'touchend', endFn, {passive: false});
+    __listen(btn, 'touchcancel', endFn, {passive: false});
   };
-  
+
   bindBtn('btnAttack', () => { if(!game.running) start(); else attack(); });
   bindBtn('btnCounter', () => { if(!game.running) start(); else if(combatSys) combatSys.doCounterOrFinisher(player, cam, game); });
   bindBtn('btnWebShot', () => {
@@ -3119,26 +3124,35 @@ function setupMobileControls() {
   // Quick Top Bar Button Listeners
   __listen(document.getElementById('btnMobileMenu'), 'click', e => {
     e.stopPropagation();
-    triggerHaptic(25);
+    triggerHaptic(22);
     pauseGame();
   });
   __listen(document.getElementById('btnMobileFs'), 'click', e => {
     e.stopPropagation();
-    triggerHaptic(25);
+    triggerHaptic(22);
     toggleMobileFullscreen();
   });
   __listen(document.getElementById('btnMobileRecenter'), 'click', e => {
     e.stopPropagation();
-    triggerHaptic(25);
+    triggerHaptic(20);
     cam.yaw = player.yaw;
     cam.pitch = -0.10;
+    input.mouseMoveTimer = 0;
   });
 
-  // Portrait Overlay Fullscreen CTA
+  // Portrait Overlay Fullscreen CTA & Skip fallback (for iOS Safari)
   __listen(document.getElementById('portraitFsBtn'), 'click', () => {
     toggleMobileFullscreen();
-    if (!game.running) start();
+    if (portraitOverlay) portraitOverlay.classList.add('dismissed');
+    setTimeout(() => worldRenderer.resize(game.targetDpr || 1.0), 150);
   });
+  const skipBtn = document.getElementById('portraitSkipBtn');
+  if (skipBtn) {
+    __listen(skipBtn, 'click', () => {
+      if (portraitOverlay) portraitOverlay.classList.add('dismissed');
+      worldRenderer.resize(game.targetDpr || 1.0);
+    });
+  }
 
   document.getElementById('padState').textContent = '📱 MOBILE TOUCH CONTROLS';
 }
@@ -3177,31 +3191,26 @@ const handleTodChange = e => {
   sfx.init();
 };
 __listen(document.getElementById('todGroup'), 'click', handleTodChange);
-__listen(document.getElementById('todGroup'), 'touchstart', handleTodChange, {passive: false});
 
 // Setup GFX buttons
 const handleGfxChange = e => {
   const btn = e.target.closest('.s-btn');
   if (!btn) return;
-  e.preventDefault();
   applyGraphicsSettings(btn.dataset.gfx);
   sfx.init();
 };
 __listen(document.getElementById('gfxGroup'), 'click', handleGfxChange);
-__listen(document.getElementById('gfxGroup'), 'touchstart', handleGfxChange, {passive: false});
 
 // Setup Weather buttons
 const handleWeaChange = e => {
   const btn = e.target.closest('.s-btn');
   if (!btn) return;
-  e.preventDefault();
   document.querySelectorAll('#weaGroup .s-btn').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
   game.weather = btn.dataset.wea;
   sfx.init();
 };
 __listen(document.getElementById('weaGroup'), 'click', handleWeaChange);
-__listen(document.getElementById('weaGroup'), 'touchstart', handleWeaChange, {passive: false});
 
 // Setup Volume sliders
 __listen(document.getElementById('sfxVol'), 'input', e => {
@@ -3217,7 +3226,6 @@ __listen(document.getElementById('musVol'), 'input', e => {
 const handleMapChange = e => {
   const btn = e.target.closest('.s-btn');
   if (!btn) return;
-  e.preventDefault();
   document.querySelectorAll('#mapGroup .s-btn').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
   game.mapSize = btn.dataset.map;
@@ -3225,13 +3233,11 @@ const handleMapChange = e => {
   sfx.init();
 };
 __listen(document.getElementById('mapGroup'), 'click', handleMapChange);
-__listen(document.getElementById('mapGroup'), 'touchstart', handleMapChange, {passive: false});
 
 // Setup Zen Mode buttons
 const handleZenChange = e => {
   const btn = e.target.closest('.s-btn');
   if (!btn) return;
-  e.preventDefault();
   document.querySelectorAll('#zenGroup .s-btn').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
   game.zenMode = (btn.dataset.zen === 'on');
@@ -3239,40 +3245,35 @@ const handleZenChange = e => {
   sfx.init();
 };
 __listen(document.getElementById('zenGroup'), 'click', handleZenChange);
-__listen(document.getElementById('zenGroup'), 'touchstart', handleZenChange, {passive: false});
 
 // Setup Border buttons
 const handleBorderChange = e => {
   const btn = e.target.closest('.s-btn');
   if (!btn) return;
-  e.preventDefault();
   document.querySelectorAll('#borderGroup .s-btn').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
   game.borderWrap = (btn.dataset.border === 'wrap');
   sfx.init();
 };
 __listen(document.getElementById('borderGroup'), 'click', handleBorderChange);
-__listen(document.getElementById('borderGroup'), 'touchstart', handleBorderChange, {passive: false});
 
 // Setup Joystick Mode buttons
 const handleJoyModeChange = e => {
   const btn = e.target.closest('.s-btn');
   if (!btn) return;
-  e.preventDefault();
   document.querySelectorAll('#joyModeGroup .s-btn').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
   game.joyMode = btn.dataset.joy;
   localStorage.setItem('spidey_joy_mode', btn.dataset.joy);
+  __resetJoystickUi();
   sfx.init();
 };
 __listen(document.getElementById('joyModeGroup'), 'click', handleJoyModeChange);
-__listen(document.getElementById('joyModeGroup'), 'touchstart', handleJoyModeChange, {passive: false});
 
 // Setup Touch Sensitivity buttons
 const handleSensChange = e => {
   const btn = e.target.closest('.s-btn');
   if (!btn) return;
-  e.preventDefault();
   document.querySelectorAll('#touchSensGroup .s-btn').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
   game.touchSens = parseFloat(btn.dataset.sens);
@@ -3280,7 +3281,6 @@ const handleSensChange = e => {
   sfx.init();
 };
 __listen(document.getElementById('touchSensGroup'), 'click', handleSensChange);
-__listen(document.getElementById('touchSensGroup'), 'touchstart', handleSensChange, {passive: false});
 
 // Setup Overlay Fullscreen button
 const handleFsClick = e => {
@@ -3289,7 +3289,6 @@ const handleFsClick = e => {
   sfx.init();
 };
 __listen(document.getElementById('btnOverlayFullscreen'), 'click', handleFsClick);
-__listen(document.getElementById('btnOverlayFullscreen'), 'touchstart', handleFsClick, {passive: false});
 
 function updateMapSize(size) {
   if (size === 'standard') {
@@ -3323,25 +3322,25 @@ function applyGraphicsSettings(preset) {
     b.classList.toggle('active', b.dataset.gfx === finalPreset);
   });
   
+  const isSmallPhone = Math.min(window.innerWidth, window.innerHeight) < 520;
   if (finalPreset === 'auto') {
-    const isTouch = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
-    finalPreset = isTouch ? 'med' : 'high';
+    finalPreset = isTouchDevice ? (isSmallPhone ? 'low' : 'med') : 'high';
   }
   
   game.quality = finalPreset;
   localStorage.setItem('spidey_gfx', preset || 'auto');
   
   let dpr = 1.5;
-  if (finalPreset === 'low') dpr = 0.9;
+  if (finalPreset === 'low') dpr = isTouchDevice ? 1.0 : 0.9;
   else if (finalPreset === 'med') dpr = 1.15;
   else if (finalPreset === 'high') dpr = 1.6;
   
   game.targetDpr = dpr;
-  worldRenderer.renderer.shadowMap.enabled = (finalPreset !== 'low');
+  worldRenderer.renderer.shadowMap.enabled = (finalPreset !== 'low' && !isSmallPhone);
   worldRenderer.resize(dpr);
   
   if (finalPreset === 'low') {
-    game.viewDist2 = 250 * 250;
+    game.viewDist2 = 280 * 280;
   } else if (finalPreset === 'med') {
     game.viewDist2 = 450 * 450;
   } else {
@@ -3349,9 +3348,18 @@ function applyGraphicsSettings(preset) {
   }
 }
 
-// Pause integration on losing pointer lock
+// Keep WebGL canvas crisp & properly proportioned on phone rotation, fullscreen, & address bar resize
+const handleResize = () => {
+  if (__disposed || !worldRenderer) return;
+  worldRenderer.resize(game.targetDpr || 1.0);
+  if (isTouchDevice) __resetJoystickUi();
+};
+__listen(window, 'resize', handleResize);
+__listen(window, 'orientationchange', () => setTimeout(handleResize, 120));
+
+// Pause integration on losing pointer lock (desktop only)
 __listen(document, 'pointerlockchange',()=>{
-  if(document.pointerLockElement!==canvas && game.running){
+  if(!isTouchDevice && document.pointerLockElement!==canvas && game.running){
     pauseGame();
   }
 });

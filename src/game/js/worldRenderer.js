@@ -497,8 +497,13 @@ export class UnifiedWorldRenderer {
     const dpr = Math.min(window.devicePixelRatio || 1, targetDpr);
     const w = Math.max(1, this.canvas.clientWidth);
     const h = Math.max(1, this.canvas.clientHeight);
-    this.renderer.setPixelRatio(dpr);
-    this.renderer.setSize(w, h, false);
+    if (this._w !== w || this._h !== h || this._dpr !== dpr) {
+      this._w = w;
+      this._h = h;
+      this._dpr = dpr;
+      this.renderer.setPixelRatio(dpr);
+      this.renderer.setSize(w, h, false);
+    }
     return w / h;
   }
 
