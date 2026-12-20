@@ -281,6 +281,8 @@
   }
   .btn-group {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
     gap: 4px;
     background: rgba(0, 0, 0, 0.5);
     padding: 3px;

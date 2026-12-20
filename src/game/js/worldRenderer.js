@@ -1,7 +1,9 @@
 /**
  * worldRenderer.js
  * Unified single-context Three.js WebGLRenderer pipeline hosting:
- * - Existing Manhattan sky, water, land, buildings, traffic, pedestrians, enemies, particles, tokens
+ * - Cinematic New York sky dome with atmospheric scattering, sun disc, clouds & crisp stars
+ * - Parallax interior-mapped architectural facades with Fresnel glass reflections & AO
+ * - Detailed asphalt roads, crosswalks, curbs, puddles, park lawns & animated river ripples
  * - Real-time PBR lighting + skeletal shadow receiver synced to TOD & weather
  * - Upgraded 3D catenary/vibrating silk web lines (single & dual-web)
  * - Rigged Spider-Man SkinnedMesh character sharing the exact same depth buffer & camera
@@ -10,7 +12,7 @@
 import * as THREE from '../vendor/three/three.module.min.js';
 
 const SKY_VS = `
-precision mediump float;
+precision highp float;
 attribute vec3 position;
 varying vec2 vP;
 void main() {
@@ -19,188 +21,373 @@ void main() {
 }`;
 
 const SKY_FS = `
-precision mediump float;
+precision highp float;
 varying vec2 vP;
-uniform float uAz, uHalfFov, uAspect, uTime, uWetness;
-uniform vec3 uSky0, uSky1, uSky2, uSunGlow;
+uniform float uAz, uPitch, uHalfFov, uAspect, uTime, uWetness;
+uniform vec3 uSky0, uSky1, uSky2, uSunGlow, uSunDir, uSunCol, uAmbLow;
 uniform float uSunPower, uStarVis;
-float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+
+float hash21(vec2 p){
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float vnoise(vec2 p){
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = hash21(i);
+  float b = hash21(i + vec2(1.0, 0.0));
+  float c = hash21(i + vec2(0.0, 1.0));
+  float d = hash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+float fbm(vec2 p){
+  float v = 0.0;
+  float a = 0.5;
+  mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+  for(int i = 0; i < 4; i++){
+    v += a * vnoise(p);
+    p = rot * p * 2.06 + vec2(1.7, 9.2);
+    a *= 0.5;
+  }
+  return v;
+}
 
 void main(){
-  float t = clamp(vP.y*0.5+0.5, 0.0, 1.0);
-  vec3 col = mix(uSky0, uSky1, smoothstep(0.02,0.30,t));
-  col = mix(col, uSky2, smoothstep(0.26,0.85,t));
-  vec3 rainSky = vec3(0.08, 0.09, 0.12);
-  col = mix(col, rainSky, uWetness * 0.85);
+  // Construct approximate view ray direction for seamless horizon & sun
+  float fovY = uHalfFov;
+  float az = uAz + vP.x * fovY * uAspect;
+  float el = clamp(uPitch + vP.y * fovY, -1.2, 1.45);
+  vec3 dir = normalize(vec3(-sin(az) * cos(el), sin(el), -cos(az) * cos(el)));
 
-  float az = uAz + vP.x*uHalfFov*uAspect;
-  float cosAz = cos(az);
-  float elev = vP.y * uHalfFov;
-  float distToSun = acos(clamp(cosAz * cos(elev), -1.0, 1.0));
+  float t = clamp(dir.y * 0.92 + 0.04, 0.0, 1.0);
+  float horizonBand = exp(-max(0.0, abs(dir.y)) * 7.5);
 
-  float discSize = 0.055;
-  float sunDisc = smoothstep(discSize, discSize - 0.005, distToSun);
-  col += vec3(1.2, 1.1, 0.95) * sunDisc * (1.0 - uWetness * 0.95);
+  vec3 col = mix(uSky0, uSky1, smoothstep(0.0, 0.28, t));
+  col = mix(col, uSky2, smoothstep(0.20, 0.86, t));
 
-  float sunGlowVal = pow(max(0.0, cosAz), uSunPower) * (1.0 - smoothstep(0.0, 0.55, t));
-  col += uSunGlow * sunGlowVal * (1.0 - uWetness * 0.90);
+  // Warm/cool atmospheric scattering near horizon
+  col += uSunGlow * horizonBand * 0.28 * (1.0 - uWetness * 0.72);
 
-  float starVisFinal = uStarVis * (1.0 - uWetness);
-  float stars = step(0.9977, hash(floor(vP * vec2(320.0, 220.0)))) * smoothstep(0.45, 0.9, t) * starVisFinal;
-  col += vec3(1.6) * stars;
+  // Rainy / overcast cloud deck tint
+  vec3 rainSky = mix(vec3(0.18, 0.21, 0.26), vec3(0.09, 0.11, 0.15), smoothstep(0.0, 0.8, t));
+  col = mix(col, rainSky, uWetness * 0.82);
 
-  float cloudCoord = az * 2.5 + vP.y * 1.5 + uTime * 0.025;
-  float cloudStrength = sin(cloudCoord) * cos(cloudCoord * 0.6 + sin(cloudCoord * 1.3)) * 0.5 + 0.5;
-  float cloudMask = smoothstep(0.12, 0.5, t) * (1.0 - smoothstep(0.65, 0.9, t));
-  vec3 cloudCol = mix(vec3(1.0, 0.72, 0.65) * 0.85, vec3(0.18, 0.20, 0.25), uWetness);
-  col = mix(col, cloudCol, cloudStrength * cloudMask * 0.35 * (1.0 - uWetness * 0.3));
+  // Physical-feeling sun disc + Mie scattering halo
+  vec3 sunD = normalize(uSunDir);
+  float mu = max(0.0, dot(dir, sunD));
+  float sunDisc = smoothstep(0.9985, 0.99935, mu);
+  float sunHalo = pow(mu, max(4.0, uSunPower)) * 0.85 + pow(mu, 4.0) * 0.18;
+  col += uSunGlow * sunHalo * (1.0 - uWetness * 0.88);
+  col += vec3(1.9, 1.65, 1.35) * sunDisc * (1.0 - uWetness * 0.95) * step(0.01, sunD.y + 0.08);
+
+  // Crisp multi-layer stars at night
+  float starFade = uStarVis * (1.0 - uWetness) * smoothstep(0.08, 0.45, t);
+  if(starFade > 0.01){
+    vec2 sp = vec2(az * 95.0, el * 95.0);
+    vec2 sid = floor(sp);
+    vec2 sf = fract(sp) - 0.5;
+    float sh = hash21(sid);
+    if(sh > 0.992){
+      float twinkle = 0.65 + 0.35 * sin(uTime * (2.0 + sh * 5.0) + sh * 50.0);
+      float dotS = smoothstep(0.22, 0.02, length(sf));
+      col += vec3(0.85, 0.92, 1.0) * dotS * twinkle * starFade * 1.4;
+    }
+  }
+
+  // Soft sunlit cumulus clouds projected onto sky dome
+  if(dir.y > 0.015){
+    vec2 cUV = dir.xz / (dir.y + 0.22) * 1.35 + vec2(uTime * 0.010, uTime * 0.004);
+    float n1 = fbm(cUV);
+    float n2 = fbm(cUV * 1.9 + vec2(uTime * 0.006, -uTime * 0.005));
+    float density = smoothstep(0.42 - uWetness * 0.22, 0.80 - uWetness * 0.14, n1 * 0.72 + n2 * 0.28);
+    float horizonFade = smoothstep(0.015, 0.22, dir.y);
+    float rimLight = pow(mu, 5.0) * 0.75 + 0.25;
+    vec3 cloudShadow = mix(uAmbLow * 1.6, vec3(0.16, 0.18, 0.22), uWetness);
+    vec3 cloudLit = mix(uSunCol * 1.15 + uSky0 * 0.32, vec3(0.32, 0.35, 0.41), uWetness);
+    vec3 cloudCol = mix(cloudShadow, cloudLit, clamp(0.38 + (n2 - 0.42) * 1.2 + rimLight * 0.45, 0.0, 1.0));
+    col = mix(col, cloudCol, density * horizonFade * (0.58 + uWetness * 0.32));
+  }
+
+  // Subtle below-horizon aerial fade for river/distant city seam
+  if(dir.y < 0.0){
+    col = mix(col, uSky0 * 0.75, clamp(-dir.y * 4.0, 0.0, 0.8));
+  }
 
   gl_FragColor = vec4(col, 1.0);
 }`;
 
 const WORLD_VS = `
 precision highp float;
-attribute vec3 aPos;
-attribute vec3 aNrm;
-attribute vec3 aCol;
+attribute vec3 aPos, aNrm, aCol;
 attribute vec2 aUV;
-uniform mat4 uVP;
-uniform mat4 uModel;
+uniform mat4 uVP, uModel;
 varying vec3 vNrm, vCol, vW;
 varying vec2 vUV;
 void main(){
-  vec4 wp = uModel * vec4(aPos, 1.0);
-  vW = wp.xyz;
-  vNrm = normalize((uModel * vec4(aNrm, 0.0)).xyz);
+  vec4 w = uModel * vec4(aPos, 1.0);
+  vW = w.xyz;
+  vNrm = mat3(uModel) * aNrm;
   vCol = aCol;
   vUV = aUV;
-  gl_Position = uVP * wp;
+  gl_Position = uVP * w;
 }`;
 
 const WORLD_FS = `
-precision mediump float;
+precision highp float;
 varying vec3 vNrm, vCol, vW;
 varying vec2 vUV;
 uniform vec3 uTint, uCam, uFog;
 uniform float uMode, uEmis, uTime, uWetness, uLightning;
-uniform vec3 uSunDir, uSunCol, uAmbLow, uAmbHigh, uWinCol;
+uniform vec3 uSunDir, uSunCol, uAmbLow, uAmbHigh, uWinCol, uSunGlow;
 uniform float uWinLit;
-float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+
+float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float hash3(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
 
 void main(){
+  vec3 N = normalize(vNrm);
   vec3 L = normalize(uSunDir);
-  float diff = max(dot(vNrm,L),0.0);
-  vec3 amb = mix(uAmbLow, uAmbHigh, vNrm.y*0.5+0.5);
+  vec3 V = normalize(uCam - vW);
+  float diff = max(dot(N, L), 0.0);
+  float wrapDiff = max(0.0, (dot(N, L) + 0.35) / 1.35);
+  vec3 amb = mix(uAmbLow, uAmbHigh, N.y * 0.5 + 0.5);
   vec3 base = vCol * uTint;
-  vec3 col = base*(amb + uSunCol*diff);
 
-  if(uMode>0.5 && uMode<1.5){
-    if(abs(vNrm.y)<0.5){
+  // Crisp subtle micro-contact AO near street level
+  float groundAO = smoothstep(0.0, 26.0, vW.y) * 0.30 + 0.70;
+  vec3 col = base * (amb * groundAO + uSunCol * (diff * 0.85 + wrapDiff * 0.22));
+
+  // ---------- MODE 1: CINEMATIC MANHATTAN ARCHITECTURE ----------
+  if(uMode > 0.5 && uMode < 1.5){
+    if(abs(N.y) < 0.55){
       float cat = floor(vUV.x / 50000.0 + 0.5);
       vec2 uv = vec2(vUV.x - cat * 50000.0, vUV.y);
 
-      vec2 cell = vec2(4.4, 6.0);
-      float wX = 0.16, wY = 0.22;
-      float wW = 0.84, wH = 0.80;
-      float threshold = 0.52;
+      // Building style parameters (mullions, sills, reflectivity, interior depth)
+      vec2 cell = vec2(4.5, 5.2);
+      float wX = 0.14, wY = 0.20, wW = 0.86, wH = 0.82;
+      float threshold = 0.48;
       vec3 lightCol = uWinCol;
-      float glassReflect = 0.0;
+      float glassReflect = 0.28;
+      float masonryGrain = 0.06;
 
-      if (cat == 1.0) {
-        cell = vec2(3.5, 5.0); wX = 0.20; wY = 0.28; wW = 0.80; wH = 0.76;
-        threshold = 0.65; lightCol = vec3(1.0, 0.75, 0.45);
-      } else if (cat == 2.0) {
-        cell = vec2(4.2, 5.8); wX = 0.15; wY = 0.20; wW = 0.85; wH = 0.80;
-        threshold = 0.45; lightCol = vec3(0.82, 0.90, 1.0);
-      } else if (cat == 3.0) {
-        cell = vec2(6.0, 8.0); wX = 0.12; wY = 0.18; wW = 0.88; wH = 0.82;
-        threshold = 0.38; lightCol = vec3(1.0, 0.85, 0.60); glassReflect = 0.25;
-      } else if (cat == 4.0) {
-        cell = vec2(7.0, 5.0); wX = 0.10; wY = 0.30; wW = 0.90; wH = 0.70;
-        threshold = 0.72; lightCol = vec3(0.85, 0.80, 0.55);
-      } else if (cat == 5.0) {
-        cell = vec2(3.0, 4.5); wX = 0.22; wY = 0.25; wW = 0.78; wH = 0.75;
-        threshold = 0.60; lightCol = vec3(1.0, 0.70, 0.40);
-      } else if (cat == 6.0) {
-        cell = vec2(5.0, 7.0); wX = 0.08; wY = 0.12; wW = 0.92; wH = 0.88;
-        threshold = 0.40; lightCol = vec3(0.68, 0.85, 1.0); glassReflect = 0.70;
-      } else if (cat == 7.0) {
-        cell = vec2(8.0, 10.0); wX = 0.30; wY = 0.40; wW = 0.70; wH = 0.60;
-        threshold = 0.85; lightCol = vec3(0.9, 0.8, 0.6);
-      } else if (cat == 8.0) {
-        cell = vec2(9.0, 8.0); wX = 0.40; wY = 0.40; wW = 0.60; wH = 0.60;
-        threshold = 0.92; lightCol = vec3(1.0, 0.50, 0.15);
-      } else if (cat == 9.0) {
-        cell = vec2(5.5, 7.5); wX = 0.12; wY = 0.18; wW = 0.88; wH = 0.82;
-        threshold = 0.32; lightCol = vec3(1.0, 0.92, 0.75); glassReflect = 0.40;
+      if (cat == 1.0) {        // Brownstone / classic residential
+        cell = vec2(3.8, 4.6); wX = 0.22; wY = 0.24; wW = 0.78; wH = 0.78;
+        threshold = 0.58; lightCol = vec3(1.0, 0.74, 0.44); glassReflect = 0.18; masonryGrain = 0.14;
+      } else if (cat == 2.0) { // Modern commercial mid-rise
+        cell = vec2(4.2, 5.4); wX = 0.10; wY = 0.22; wW = 0.90; wH = 0.84;
+        threshold = 0.44; lightCol = vec3(0.92, 0.94, 1.0); glassReflect = 0.52; masonryGrain = 0.05;
+      } else if (cat == 3.0) { // Art Deco limestone office
+        cell = vec2(5.2, 6.2); wX = 0.18; wY = 0.22; wW = 0.82; wH = 0.80;
+        threshold = 0.42; lightCol = vec3(1.0, 0.84, 0.58); glassReflect = 0.36; masonryGrain = 0.10;
+      } else if (cat == 4.0) { // Industrial loft / warehouse
+        cell = vec2(6.5, 5.2); wX = 0.14; wY = 0.24; wW = 0.86; wH = 0.76;
+        threshold = 0.66; lightCol = vec3(0.95, 0.80, 0.50); glassReflect = 0.22; masonryGrain = 0.16;
+      } else if (cat == 5.0) { // Red brick apartment
+        cell = vec2(3.4, 4.3); wX = 0.24; wY = 0.26; wW = 0.76; wH = 0.76;
+        threshold = 0.55; lightCol = vec3(1.0, 0.70, 0.40); glassReflect = 0.16; masonryGrain = 0.18;
+      } else if (cat == 6.0) { // Reflective glass curtain-wall skyscraper
+        cell = vec2(4.8, 5.6); wX = 0.05; wY = 0.14; wW = 0.95; wH = 0.90;
+        threshold = 0.36; lightCol = vec3(0.84, 0.91, 1.0); glassReflect = 0.88; masonryGrain = 0.02;
+      } else if (cat == 7.0) { // Retail / tenement
+        cell = vec2(4.4, 5.0); wX = 0.16; wY = 0.22; wW = 0.84; wH = 0.80;
+        threshold = 0.50; lightCol = vec3(1.0, 0.80, 0.54); glassReflect = 0.24; masonryGrain = 0.13;
+      } else if (cat == 8.0) { // Masonry / concrete commercial
+        cell = vec2(5.8, 5.6); wX = 0.18; wY = 0.28; wW = 0.82; wH = 0.76;
+        threshold = 0.64; lightCol = vec3(1.0, 0.76, 0.48); glassReflect = 0.20; masonryGrain = 0.12;
+      } else if (cat == 9.0) { // Signature landmark tower
+        cell = vec2(5.0, 6.0); wX = 0.10; wY = 0.16; wW = 0.90; wH = 0.86;
+        threshold = 0.32; lightCol = vec3(1.0, 0.91, 0.74); glassReflect = 0.68; masonryGrain = 0.05;
+      }
+
+      // Fine masonry / concrete surface grain
+      float grain = hash(floor(uv * vec2(1.8, 2.8))) * 2.0 - 1.0;
+      float floorBand = smoothstep(0.0, 0.10, fract(uv.y / cell.y)) * (1.0 - smoothstep(0.92, 1.0, fract(uv.y / cell.y)));
+      col *= (1.0 + grain * masonryGrain) * (0.90 + 0.10 * floorBand);
+
+      // Subtle brick courses on brick/brownstone buildings
+      if(cat == 1.0 || cat == 5.0){
+        float row = floor(uv.y * 2.4);
+        float mortar = step(0.90, fract(uv.y * 2.4)) + step(0.94, fract(uv.x * 1.1 + mod(row, 2.0) * 0.5));
+        col *= (1.0 - clamp(mortar, 0.0, 1.0) * 0.18);
       }
 
       vec2 id = floor(uv / cell);
       vec2 g = fract(uv / cell);
-      float w = step(wX, g.x) * step(g.x, wW) * step(wY, g.y) * step(g.y, wH);
-      float h = hash(id);
+      float inWin = step(wX, g.x) * step(g.x, wW) * step(wY, g.y) * step(g.y, wH);
+      float h = hash(id + cat * 17.3);
 
-      float lit = step(threshold, h) * uWinLit;
-      lit *= 0.75 + 0.25 * step(0.5, fract(h * 31.0 + uTime * 0.05));
-
-      vec3 windowColor = lightCol;
-      if (h > 0.96 && (cat == 2.0 || cat == 3.0 || cat == 9.0)) {
-        windowColor = mix(vec3(1.0, 0.15, 0.2), vec3(0.0, 0.95, 0.95), step(0.5, fract(h * 73.0)));
+      // Ground-floor double-height retail glazing
+      float groundFloor = step(vW.y, 10.5) * step(1.5, vW.y);
+      if(groundFloor > 0.5){
+        inWin = step(0.08, g.x) * step(g.x, 0.92) * step(0.06, g.y);
       }
 
-      col = mix(col, windowColor * 1.45, w * lit * 0.95);
-      col = mix(col, col * 0.30, w * (1.0 - lit));
+      // Subtle vertical stone sill / lintel molding around recessed windows
+      float sill = step(wX - 0.04, g.x) * step(g.x, wW + 0.04) * step(wY - 0.06, g.y) * step(g.y, wY);
+      float lintel = step(wX - 0.04, g.x) * step(g.x, wW + 0.04) * step(wH, g.y) * step(g.y, wH + 0.06);
+      col = mix(col, col * 1.28, (sill + lintel) * (1.0 - inWin) * 0.65);
 
-      if (glassReflect > 0.0) {
-        vec3 V = normalize(uCam - vW);
-        vec3 R_dir = reflect(-V, vNrm);
-        float reflectFactor = pow(1.0 - max(dot(vNrm, V), 0.0), 3.0) * glassReflect;
-        vec3 envColor = mix(uAmbHigh, uSunCol, max(0.0, R_dir.y * 0.5 + 0.5));
-        col += envColor * reflectFactor * 0.45 * (1.0 - uWetness * 0.6);
+      if(inWin > 0.5){
+        // Normalized window local coordinates (0..1)
+        vec2 wg = (g - vec2(wX, wY)) / max(vec2(0.05), vec2(wW - wX, wH - wY));
+
+        // Pseudo-3D interior parallax shading (ceiling, back wall, blinds, floor depth)
+        vec3 tanX = normalize(cross(vec3(0.0, 1.0, 0.0), N));
+        vec2 viewShift = vec2(dot(V, tanX), V.y) * 0.24;
+        vec2 roomUV = clamp(wg - viewShift, 0.0, 1.0);
+        float backWall = smoothstep(0.05, 0.35, roomUV.y) * (1.0 - smoothstep(0.75, 0.98, roomUV.y));
+        float blinds = step(0.68, fract(h * 19.7)) * step(0.55 - fract(h * 7.3) * 0.35, wg.y);
+        float mullionV = step(0.47, wg.x) * step(wg.x, 0.53) * step(0.5, fract(h * 41.0 + cat));
+        float interiorLum = 0.45 + 0.55 * backWall - blinds * 0.28;
+
+        // Per-office varied color temperature (warm tungsten, cool LED, subtle sunset bounce)
+        float lit = step(threshold, h) * uWinLit;
+        if(groundFloor > 0.5) lit = max(lit, 0.72 * (0.5 + 0.5 * uWinLit));
+        lit *= 0.85 + 0.15 * step(0.4, fract(h * 31.0 + uTime * 0.03));
+
+        vec3 tintVar = mix(lightCol, vec3(0.72, 0.86, 1.0), smoothstep(0.62, 0.95, fract(h * 23.1)));
+        tintVar = mix(tintVar, vec3(1.0, 0.68, 0.36), smoothstep(0.0, 0.35, fract(h * 11.7)));
+        if(h > 0.975 && (cat == 2.0 || cat == 6.0)){
+          tintVar = mix(vec3(1.0, 0.32, 0.22), vec3(0.18, 0.85, 1.0), step(0.5, fract(h * 63.0)));
+        }
+
+        // Physical Fresnel sky & sun reflection on glass pane
+        vec3 Rdir = reflect(-V, N);
+        float ndv = max(dot(N, V), 0.0);
+        float fresnel = pow(1.0 - ndv, 3.2) * 0.82 + 0.18;
+        float skyGrad = smoothstep(-0.15, 0.75, Rdir.y);
+        vec3 reflCol = mix(uFog * 1.15, uAmbHigh * 2.2 + vec3(0.25, 0.36, 0.52) * (1.0 - uWetness * 0.5), skyGrad);
+        float sunSpec = pow(max(0.0, dot(Rdir, L)), 38.0) * 1.65;
+        reflCol += uSunCol * sunSpec * (1.0 - uWetness * 0.75);
+
+        // Building-to-building vertical reflection variation for rich glass curtain walls
+        float paneVar = 0.84 + 0.32 * hash(id * 1.37 + cat);
+        vec3 glassBase = vec3(0.055, 0.075, 0.11) * paneVar;
+        vec3 litInterior = tintVar * interiorLum * (1.18 + 0.35 * groundFloor) * lit;
+
+        vec3 winFinal = mix(glassBase, reflCol, fresnel * glassReflect) + litInterior * (1.0 - fresnel * glassReflect * 0.35);
+        // Dark crisp aluminum mullions
+        winFinal = mix(winFinal, vec3(0.07, 0.08, 0.10), mullionV * 0.85);
+        col = winFinal;
       }
 
-      float border = step(0.96, max(g.x, g.y)) + step(max(g.x, g.y), 0.04);
-      col = mix(col, col * 0.65, border * 0.4);
+      // Subtle atmospheric uplight bounce at street base during evening/night
+      float streetGlow = exp(-max(0.0, vW.y) * 0.07) * uWinLit * 0.16;
+      col += vec3(1.0, 0.72, 0.42) * streetGlow;
+
+      // Subtle cornice/spandrel horizontal trim darkening
+      float spandrel = step(0.95, g.y) + step(g.y, 0.05);
+      col *= (1.0 - spandrel * 0.22);
     } else {
-      col *= 0.65;
+      // Rooftop gravel / concrete variation (no flat single-color roofs!)
+      float rNoise = hash(floor(vW.xz * 0.35)) * 0.14 + hash(floor(vW.xz * 1.4)) * 0.06;
+      col *= (0.76 + rNoise);
     }
-  } else if(uMode>1.5 && uMode<2.5){
-    if(vUV.x>0.5){
-      col = vec3(0.055,0.115,0.055)*(0.72+0.55*hash(floor(vW.xz*0.09)));
+  }
+  // ---------- MODE 2: DETAILED NYC STREETS, CROSSWALKS, CURBS & PARK ----------
+  else if(uMode > 1.5 && uMode < 2.5){
+    if(vUV.x > 0.5){
+      // Lush Central Park grass with sunlit organic patches & subtle walking paths
+      float g1 = hash(floor(vW.xz * 0.12));
+      float g2 = sin(vW.x * 0.035) * cos(vW.z * 0.028);
+      vec3 grassDark = vec3(0.055, 0.125, 0.048);
+      vec3 grassLight = vec3(0.115, 0.225, 0.075);
+      col = mix(grassDark, grassLight, clamp(0.45 + g2 * 0.35 + (g1 - 0.5) * 0.28, 0.0, 1.0));
+      col *= (amb + uSunCol * (diff * 0.7 + 0.3));
+      // Subtle park pedestrian paths
+      float pathWave = abs(sin(vW.z * 0.015 + vW.x * 0.008));
+      float isPath = 1.0 - smoothstep(0.018, 0.032, pathWave);
+      col = mix(col, vec3(0.24, 0.22, 0.19) * (amb + uSunCol * 0.5), isPath * 0.75);
     } else {
+      // Manhattan Avenue & Street asphalt coordinate frame (matches AVE=150, ST=62, curve=sin*72)
       float posX = vW.x - sin(vW.z / 1891.0 * 1.35) * 72.0;
       vec2 gridPt = vec2(posX, vW.z);
-      vec2 q = abs(fract(gridPt / vec2(150.0, 62.0)) - 0.5);
-      float lane = smoothstep(0.47, 0.49, max(q.x, q.y));
-      col = mix(col, vec3(0.55, 0.52, 0.40), lane * 0.28);
+      vec2 cell = vec2(150.0, 62.0);
+      vec2 f = fract(gridPt / cell) - 0.5;
+      vec2 aq = abs(f);
 
-      float centerLineX = step(0.485, q.x) * (1.0 - step(0.493, q.x));
-      float gapX = step(0.488, q.x) * (1.0 - step(0.490, q.x));
-      col = mix(col, vec3(0.85, 0.65, 0.15), centerLineX * (1.0 - gapX) * 0.8);
+      // Base asphalt aggregate micro-texture + tire-track wear
+      float agg = hash(floor(vW.xz * 1.85)) * 0.14 + hash(floor(vW.xz * 0.35)) * 0.08;
+      float tireWear = smoothstep(0.40, 0.44, aq.x) * (1.0 - smoothstep(0.44, 0.47, aq.x));
+      vec3 asphalt = vec3(0.088, 0.092, 0.102) * (0.85 + agg) * (1.0 - tireWear * 0.12);
 
-      float inCrosswalk = step(0.42, q.x) * step(q.x, 0.45) * step(q.y, 0.41);
-      float stripes = step(0.5, sin(gridPt.y * 1.5)) * inCrosswalk;
-      col = mix(col, vec3(0.72, 0.72, 0.72), stripes * 0.65);
+      // Fine intersection detection
+      float inAve = step(0.39, aq.x);
+      float inSt = step(0.36, aq.y);
+      float isRoad = max(inAve, inSt);
+      vec3 surf = mix(vec3(0.26, 0.26, 0.28), asphalt, isRoad);
 
-      if (uWetness > 0.0) {
-        col *= (1.0 - uWetness * 0.45);
-        float wave = sin(vW.x * 0.5 + uTime * 4.0) * cos(vW.z * 0.5 - uTime * 3.5);
-        float reflectionStrength = uWetness * 0.35;
-        col += vec3(0.4, 0.45, 0.6) * max(0.0, 0.5 + 0.5 * wave) * reflectionStrength;
+      // Concrete sidewalk slab grid outside road bed
+      if(isRoad < 0.5){
+        float slab = step(0.95, fract(gridPt.x * 0.25)) + step(0.95, fract(gridPt.y * 0.25));
+        surf *= (0.94 + hash(floor(gridPt * 0.25)) * 0.10) * (1.0 - clamp(slab, 0.0, 1.0) * 0.22);
       }
-      col *= 0.70+0.30*hash(floor(vW.xz*0.22));
+
+      // Double yellow NYC centerline on avenues
+      float aveCenter = step(0.493, aq.x) * (1.0 - inSt);
+      float aveGap = step(0.497, aq.x);
+      surf = mix(surf, vec3(0.90, 0.68, 0.14), aveCenter * (1.0 - aveGap) * 0.90);
+
+      // Dashed white lane dividers on avenues
+      float laneMark = (step(0.442, aq.x) * step(aq.x, 0.447)) * (1.0 - inSt) * step(0.45, fract(gridPt.y * 0.12));
+      surf = mix(surf, vec3(0.80, 0.81, 0.83), laneMark * 0.72);
+
+      // Yellow centerline on cross-streets
+      float stCenter = step(0.486, aq.y) * (1.0 - inAve);
+      surf = mix(surf, vec3(0.86, 0.64, 0.14), stCenter * 0.80);
+
+      // Crisp zebra crosswalks at all 4 sides of every intersection
+      float cwX = step(0.39, aq.x) * step(aq.x, 0.485) * step(0.30, aq.y) * step(aq.y, 0.36);
+      float cwZ = step(0.36, aq.y) * step(aq.y, 0.475) * step(0.33, aq.x) * step(aq.x, 0.39);
+      float barsX = step(0.45, fract(gridPt.x * 0.42)) * cwX;
+      float barsZ = step(0.45, fract(gridPt.y * 0.42)) * cwZ;
+      surf = mix(surf, vec3(0.86, 0.87, 0.88), max(barsX, barsZ) * 0.85);
+
+      // Occasional circular manhole covers in the roadway
+      vec2 mhCell = fract(gridPt * 0.032) - 0.5;
+      float manhole = step(length(mhCell), 0.035) * inAve * (1.0 - cwX);
+      surf = mix(surf, vec3(0.18, 0.17, 0.16), manhole * 0.85);
+
+      // Wet rain puddles & dynamic sky/sun reflection on wet asphalt
+      col = surf * (amb * 1.15 + uSunCol * (diff * 0.90 + 0.18));
+      if(uWetness > 0.01){
+        float puddle = smoothstep(0.46, 0.68, hash(floor(vW.xz * 0.08)) * 0.6 + 0.4 * sin(vW.x * 0.09) * cos(vW.z * 0.09));
+        col *= (1.0 - uWetness * 0.38 * (0.4 + 0.6 * puddle));
+        vec3 R = reflect(-V, vec3(0.0, 1.0, 0.0));
+        float f = pow(1.0 - max(dot(vec3(0.0, 1.0, 0.0), V), 0.0), 3.0);
+        float ripple = 0.82 + 0.18 * sin(vW.x * 0.9 + uTime * 5.0) * cos(vW.z * 0.9 - uTime * 4.2);
+        vec3 puddleRefl = mix(uAmbHigh * 2.0, uSunCol * 1.5, pow(max(0.0, dot(R, L)), 14.0));
+        col += puddleRefl * uWetness * (0.12 + 0.42 * puddle) * f * ripple;
+      }
     }
-  } else if(uMode>2.5 && uMode<3.5){
-    float w1=sin(vW.x*0.021+uTime*0.7)+sin(vW.z*0.017-uTime*0.55);
-    float w2=sin(vW.x*0.052-uTime*1.1)*0.5;
-    float s=pow(max(0.0,(w1+w2)*0.42),3.0);
-    col = mix(vec3(0.035,0.055,0.10), vec3(0.32,0.20,0.16), 0.45);
-    col += vec3(1.0,0.62,0.32)*s*0.85;
+  }
+  // ---------- MODE 3: HUDSON / EAST RIVER WATER ----------
+  else if(uMode > 2.5 && uMode < 3.5){
+    float w1 = sin(vW.x * 0.024 + uTime * 0.85) * cos(vW.z * 0.021 - uTime * 0.65);
+    float w2 = sin(vW.x * 0.068 - uTime * 1.35 + vW.z * 0.044) * 0.5;
+    float w3 = cos(vW.x * 0.14 + uTime * 1.9 - vW.z * 0.11) * 0.25;
+    float waveH = (w1 + w2 + w3);
+    vec3 wNrm = normalize(vec3(waveH * 0.075, 1.0, (w2 - w1) * 0.075));
+    vec3 R = reflect(-V, wNrm);
+    float fresnel = pow(1.0 - max(dot(wNrm, V), 0.0), 4.0) * 0.86 + 0.14;
+    vec3 deepCol = mix(vec3(0.022, 0.052, 0.085), vec3(0.035, 0.08, 0.13), clamp(waveH * 0.35 + 0.5, 0.0, 1.0));
+    vec3 skyRefl = mix(uFog * 1.05, uAmbHigh * 1.9 + uSunGlow * 0.42, smoothstep(0.0, 0.65, max(0.0, R.y)));
+    float glitter = pow(max(0.0, dot(R, L)), 140.0) * 3.8 + pow(max(0.0, dot(R, L)), 18.0) * 0.55;
+    col = mix(deepCol, skyRefl, fresnel) + uSunCol * glitter * (1.0 - uWetness * 0.85);
   }
 
-  float d=length(vW-uCam);
-  col = mix(col, uFog, clamp(1.0-exp(-d*0.00085),0.0,1.0));
-  gl_FragColor = vec4(col + base*uEmis + vec3(0.85, 0.88, 0.95) * uLightning * 0.78, 1.0);
+  // Smooth exponential aerial perspective fading gracefully into horizon color
+  float d = length(vW - uCam);
+  float fogAmt = clamp(1.0 - exp(-d * 0.00068), 0.0, 1.0);
+  // Warmer sunward horizon scattering
+  float sunAlign = pow(max(0.0, dot(-V, L)), 4.0);
+  vec3 fogCol = mix(uFog, uFog + uSunGlow * 0.22, sunAlign * (1.0 - uWetness * 0.78));
+  col = mix(col, fogCol, fogAmt);
+
+  gl_FragColor = vec4(col + base * uEmis + vec3(0.85, 0.88, 0.95) * uLightning * 0.72, 1.0);
 }`;
 
 function buildInterleavedGeometry(floatArray, dynamic = false) {
@@ -227,11 +414,11 @@ export class UnifiedWorldRenderer {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.12;
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(70, 1, 0.7, 6000);
-    this.fog = new THREE.FogExp2(0x4c4a59, 0.00085);
+    this.camera = new THREE.PerspectiveCamera(70, 1, 0.7, 7500);
+    this.fog = new THREE.FogExp2(0x7c8ea4, 0.00068);
     this.scene.fog = this.fog;
 
     // Shared shader uniforms across world meshes
@@ -246,6 +433,7 @@ export class UnifiedWorldRenderer {
       uAmbHigh: { value: new THREE.Vector3(0.30, 0.33, 0.45) },
       uWinLit: { value: 1.0 },
       uWinCol: { value: new THREE.Vector3(1.0, 0.78, 0.42) },
+      uSunGlow: { value: new THREE.Vector3(0.85, 0.47, 0.17) },
       uWetness: { value: 0.0 },
       uLightning: { value: 0.0 },
     };
@@ -253,6 +441,7 @@ export class UnifiedWorldRenderer {
     // 1. Sky Dome Quad
     this.skyUniforms = {
       uAz: { value: 0 },
+      uPitch: { value: 0 },
       uHalfFov: { value: 0.6 },
       uAspect: { value: 1 },
       uTime: { value: 0 },
@@ -261,6 +450,9 @@ export class UnifiedWorldRenderer {
       uSky1: { value: new THREE.Vector3() },
       uSky2: { value: new THREE.Vector3() },
       uSunGlow: { value: new THREE.Vector3() },
+      uSunDir: { value: new THREE.Vector3(-0.62, 0.42, 0.30) },
+      uSunCol: { value: new THREE.Vector3(1.08, 0.77, 0.54) },
+      uAmbLow: { value: new THREE.Vector3(0.10, 0.12, 0.20) },
       uSunPower: { value: 14 },
       uStarVis: { value: 1 },
     };
@@ -285,7 +477,7 @@ export class UnifiedWorldRenderer {
     this.worldGroup = new THREE.Group();
     this.scene.add(this.worldGroup);
 
-    // 3. Dynamic Batch Mesh (Cars, Peds, Enemies, Particles, Sparks)
+    // 3. Dynamic Batch Mesh (Enemies, Particles, Sparks, Props)
     const { geo: batchGeo, ib: batchIb } = buildInterleavedGeometry(batchData, true);
     this.batchGeo = batchGeo;
     this.batchIb = batchIb;
@@ -294,11 +486,11 @@ export class UnifiedWorldRenderer {
     this.batchMesh.frustumCulled = false;
     this.scene.add(this.batchMesh);
 
-    // 4. PBR Lighting for Character + Skeletal Shadow Receiver
-    this.hemiLight = new THREE.HemisphereLight(0x8aa2d0, 0x2a2f44, 1.15);
+    // 4. PBR Lighting for Character, Vehicles, NPCs & Skeletal Shadow Receiver
+    this.hemiLight = new THREE.HemisphereLight(0xaec6ec, 0x3b3e4f, 1.25);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffcf9a, 2.2);
+    this.sunLight = new THREE.DirectionalLight(0xffd5a6, 2.35);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.camera.near = 2;
@@ -311,7 +503,7 @@ export class UnifiedWorldRenderer {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    this.rimLight = new THREE.DirectionalLight(0x70a8ff, 0.85);
+    this.rimLight = new THREE.DirectionalLight(0x7cb2ff, 0.9);
     this.rimLight.position.set(20, 12, -25);
     this.scene.add(this.rimLight);
 
@@ -329,7 +521,7 @@ export class UnifiedWorldRenderer {
     this.shadowPlane.receiveShadow = true;
     this.scene.add(this.shadowPlane);
 
-    // 5. Tokens InstancedMesh (1 draw call for all 52 spinning tokens)
+    // 5. Tokens InstancedMesh (1 draw call for all spinning tokens)
     const tokenGeo = new THREE.OctahedronGeometry(2.2, 0);
     const tokenMat = new THREE.MeshStandardMaterial({
       color: 0xff2230,
@@ -384,6 +576,7 @@ export class UnifiedWorldRenderer {
         uAmbHigh: this.sharedUniforms.uAmbHigh,
         uWinLit: this.sharedUniforms.uWinLit,
         uWinCol: this.sharedUniforms.uWinCol,
+        uSunGlow: this.sharedUniforms.uSunGlow,
         uWetness: this.sharedUniforms.uWetness,
         uLightning: this.sharedUniforms.uLightning,
       },
@@ -438,7 +631,6 @@ export class UnifiedWorldRenderer {
       segments.push(m);
     }
 
-    // Anchor web-splat node
     const splatGeo = new THREE.SphereGeometry(0.65, 8, 8);
     const splatMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     const splat = new THREE.Mesh(splatGeo, splatMat);
@@ -532,81 +724,78 @@ export class UnifiedWorldRenderer {
     const lookAtZ = cam.lookZ !== undefined ? cam.lookZ : player.z;
     this._targetPos.set(lookAtX, lookAtY, lookAtZ);
     this.camera.lookAt(this._targetPos);
-    this.camera.updateMatrixWorld(true);
+    this.camera.updateMatrixWorld();
 
-    // Compute exact VP matrix for RawShaderMaterial world meshes
+    // Update VP matrix for custom world shader
     this.sharedUniforms.uVP.value.multiplyMatrices(
       this.camera.projectionMatrix,
       this.camera.matrixWorldInverse
     );
     this.sharedUniforms.uCam.value.set(cam.x, cam.y, cam.z);
     this.sharedUniforms.uTime.value = T;
-    this.sharedUniforms.uWetness.value = game.wetness || 0.0;
-
-    const lightning = (game.lightningFlash > 0.0 && Math.sin(game.lightningFlash * 80.0) > 0.0) ? 1.0 : 0.0;
-    this.sharedUniforms.uLightning.value = lightning;
-
-    this.sharedUniforms.uSunDir.value.set(todCurrent.sunDir[0], todCurrent.sunDir[1], todCurrent.sunDir[2]);
-    this.sharedUniforms.uSunCol.value.set(todCurrent.sunCol[0], todCurrent.sunCol[1], todCurrent.sunCol[2]);
-    this.sharedUniforms.uAmbLow.value.set(todCurrent.ambLow[0], todCurrent.ambLow[1], todCurrent.ambLow[2]);
-    this.sharedUniforms.uAmbHigh.value.set(todCurrent.ambHigh[0], todCurrent.ambHigh[1], todCurrent.ambHigh[2]);
+    this.sharedUniforms.uSunDir.value.fromArray(todCurrent.sunDir);
+    this.sharedUniforms.uSunCol.value.fromArray(todCurrent.sunCol);
+    this.sharedUniforms.uAmbLow.value.fromArray(todCurrent.ambLow);
+    this.sharedUniforms.uAmbHigh.value.fromArray(todCurrent.ambHigh);
+    this.sharedUniforms.uFog.value.fromArray(todCurrent.fog);
     this.sharedUniforms.uWinLit.value = todCurrent.winLit;
-    this.sharedUniforms.uWinCol.value.set(todCurrent.winCol[0], todCurrent.winCol[1], todCurrent.winCol[2]);
+    this.sharedUniforms.uWinCol.value.fromArray(todCurrent.winCol);
+    this.sharedUniforms.uSunGlow.value.fromArray(todCurrent.sunGlow);
+    this.sharedUniforms.uWetness.value = game.wetness || 0.0;
+    this.sharedUniforms.uLightning.value = game.lightningFlash || 0.0;
 
-    // Fog sync
-    let fogR = todCurrent.fog[0], fogG = todCurrent.fog[1], fogB = todCurrent.fog[2];
-    if (game.wetness > 0.0) {
-      fogR = fogR + (0.08 - fogR) * game.wetness * 0.85;
-      fogG = fogG + (0.09 - fogG) * game.wetness * 0.85;
-      fogB = fogB + (0.12 - fogB) * game.wetness * 0.85;
-    }
-    if (lightning > 0.5) {
-      fogR = 0.85; fogG = 0.88; fogB = 0.95;
-    }
-    this.sharedUniforms.uFog.value.set(fogR, fogG, fogB);
-    this.fog.color.setRGB(fogR, fogG, fogB);
-
-    // Sky uniforms
-    this.skyUniforms.uAz.value = cam.yaw + Math.PI - (-0.95);
+    // Sync sky dome uniforms
+    this.skyUniforms.uAz.value = cam.yaw;
+    this.skyUniforms.uPitch.value = cam.pitch || 0;
     this.skyUniforms.uHalfFov.value = (cam.fov * Math.PI) / 360;
     this.skyUniforms.uAspect.value = aspect;
     this.skyUniforms.uTime.value = T;
     this.skyUniforms.uWetness.value = game.wetness || 0.0;
-    this.skyUniforms.uSky0.value.set(...todCurrent.sky0);
-    this.skyUniforms.uSky1.value.set(...todCurrent.sky1);
-    this.skyUniforms.uSky2.value.set(...todCurrent.sky2);
-    this.skyUniforms.uSunGlow.value.set(...todCurrent.sunGlow);
+    this.skyUniforms.uSky0.value.fromArray(todCurrent.sky0);
+    this.skyUniforms.uSky1.value.fromArray(todCurrent.sky1);
+    this.skyUniforms.uSky2.value.fromArray(todCurrent.sky2);
+    this.skyUniforms.uSunGlow.value.fromArray(todCurrent.sunGlow);
+    this.skyUniforms.uSunDir.value.fromArray(todCurrent.sunDir);
+    this.skyUniforms.uSunCol.value.fromArray(todCurrent.sunCol);
+    this.skyUniforms.uAmbLow.value.fromArray(todCurrent.ambLow);
     this.skyUniforms.uSunPower.value = todCurrent.sunPower;
     this.skyUniforms.uStarVis.value = todCurrent.starVis;
 
-    // --- Sync Character PBR Lighting & Shadow ---
-    this.hemiLight.color.setRGB(
-      Math.min(1.5, todCurrent.ambHigh[0] * 2.2),
-      Math.min(1.5, todCurrent.ambHigh[1] * 2.2),
-      Math.min(1.5, todCurrent.ambHigh[2] * 2.2)
-    );
-    this.hemiLight.groundColor.setRGB(
-      Math.min(1.0, todCurrent.ambLow[0] * 1.8),
-      Math.min(1.0, todCurrent.ambLow[1] * 1.8),
-      Math.min(1.0, todCurrent.ambLow[2] * 1.8)
-    );
+    // Sync Three.js FogExp2 to match horizon haze smoothly
+    this.fog.color.setRGB(todCurrent.fog[0], todCurrent.fog[1], todCurrent.fog[2]);
+    this.fog.density = 0.00062 + (game.wetness || 0) * 0.00045;
 
+    // --- Sync PBR Three.js Lights for Spider-Man, Vehicles, NPCs & City Props ---
     const sd = this.sharedUniforms.uSunDir.value;
-    this.sunLight.position.set(player.x + sd.x * 50, player.y + sd.y * 50 + 20, player.z + sd.z * 50);
+    const wetness = game.wetness || 0.0;
+    const flash = game.lightningFlash || 0.0;
+    this.sunLight.position.set(player.x + sd.x * 65, player.y + sd.y * 65 + 22, player.z + sd.z * 65);
     this.sunLight.target.position.set(player.x, player.y, player.z);
     this.sunLight.target.updateMatrixWorld();
     this.sunLight.color.setRGB(
-      Math.min(1.8, todCurrent.sunCol[0] * 1.15 + lightning * 1.5),
-      Math.min(1.8, todCurrent.sunCol[1] * 1.15 + lightning * 1.5),
-      Math.min(1.8, todCurrent.sunCol[2] * 1.15 + lightning * 1.6)
+      Math.min(1.6, todCurrent.sunCol[0] * (1 - wetness * 0.6) + flash * 0.8),
+      Math.min(1.6, todCurrent.sunCol[1] * (1 - wetness * 0.6) + flash * 0.8),
+      Math.min(1.6, todCurrent.sunCol[2] * (1 - wetness * 0.5) + flash * 0.9)
     );
-    this.sunLight.intensity = 1.9 + lightning * 2.2;
+    this.sunLight.intensity = 1.9 + todCurrent.winLit * 0.25 + flash * 1.4;
+
+    this.hemiLight.color.setRGB(
+      Math.min(1.0, todCurrent.ambHigh[0] * 1.95 + 0.16),
+      Math.min(1.0, todCurrent.ambHigh[1] * 1.95 + 0.16),
+      Math.min(1.0, todCurrent.ambHigh[2] * 1.95 + 0.20)
+    );
+    this.hemiLight.groundColor.setRGB(
+      Math.min(1.0, todCurrent.ambLow[0] * 2.1 + 0.09),
+      Math.min(1.0, todCurrent.ambLow[1] * 2.1 + 0.09),
+      Math.min(1.0, todCurrent.ambLow[2] * 2.1 + 0.12)
+    );
+    this.hemiLight.intensity = 1.15 + (1 - wetness) * 0.25;
 
     this.rimLight.position.set(player.x - sd.x * 30, player.y + 12, player.z - sd.z * 30);
     this.rimLight.color.setRGB(
-      0.35 + todCurrent.winCol[0] * 0.45,
-      0.45 + todCurrent.winCol[1] * 0.45,
-      0.65 + todCurrent.winCol[2] * 0.45
+      0.38 + todCurrent.winCol[0] * 0.42,
+      0.48 + todCurrent.winCol[1] * 0.42,
+      0.66 + todCurrent.winCol[2] * 0.42
     );
 
     // Position skeletal shadow plane cleanly on surface directly below Spider-Man

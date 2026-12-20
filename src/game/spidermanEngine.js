@@ -6,6 +6,9 @@ import { EnvironmentInteractionSystem } from './js/envInteraction.js';
 import { EnemyManager } from './js/enemySystem.js';
 import { PlayerCombatController } from './js/combatSystem.js';
 import { MissionSystem } from './js/missionSystem.js';
+import { EnvironmentFX } from './js/environmentFX.js';
+import { VehicleSystem } from './js/vehicleSystem.js';
+import { NPCSystem } from './js/npcSystem.js';
 
 export function initSpiderManGame() {
   const __ac = new AbortController();
@@ -26,68 +29,98 @@ export function initSpiderManGame() {
 
 // --- TOD Profiles definition ---
 const TOD_PROFILES = {
+  golden: {
+    sunDir: [-0.68, 0.34, 0.42],
+    sunCol: [1.42, 1.02, 0.66],
+    ambLow: [0.18, 0.20, 0.28],
+    ambHigh: [0.46, 0.56, 0.72],
+    fog: [0.68, 0.64, 0.62],
+    winLit: 0.45,
+    winCol: [1.0, 0.80, 0.48],
+    sky0: [0.90, 0.64, 0.44],
+    sky1: [0.54, 0.64, 0.80],
+    sky2: [0.14, 0.34, 0.66],
+    sunGlow: [1.35, 0.76, 0.34],
+    sunPower: 18.0,
+    starVis: 0.0
+  },
+  overcast: {
+    sunDir: [-0.45, 0.78, 0.32],
+    sunCol: [0.76, 0.80, 0.86],
+    ambLow: [0.22, 0.25, 0.30],
+    ambHigh: [0.42, 0.47, 0.54],
+    fog: [0.52, 0.56, 0.62],
+    winLit: 0.55,
+    winCol: [0.95, 0.88, 0.72],
+    sky0: [0.56, 0.60, 0.66],
+    sky1: [0.44, 0.49, 0.56],
+    sky2: [0.28, 0.34, 0.42],
+    sunGlow: [0.55, 0.58, 0.62],
+    sunPower: 8.0,
+    starVis: 0.0
+  },
   dusk: {
-    sunDir: [-0.62, 0.42, 0.30],
-    sunCol: [1.08, 0.77, 0.54],
-    ambLow: [0.10, 0.12, 0.20],
-    ambHigh: [0.30, 0.33, 0.45],
-    fog: [0.30, 0.29, 0.35],
-    winLit: 1.0,
-    winCol: [1.0, 0.78, 0.42],
-    sky0: [0.62, 0.42, 0.26],
-    sky1: [0.36, 0.45, 0.62],
-    sky2: [0.055, 0.10, 0.24],
-    sunGlow: [0.85, 0.47, 0.17],
+    sunDir: [-0.62, 0.24, 0.38],
+    sunCol: [1.18, 0.74, 0.50],
+    ambLow: [0.12, 0.14, 0.24],
+    ambHigh: [0.30, 0.35, 0.52],
+    fog: [0.34, 0.32, 0.40],
+    winLit: 0.95,
+    winCol: [1.0, 0.78, 0.44],
+    sky0: [0.72, 0.42, 0.28],
+    sky1: [0.34, 0.40, 0.62],
+    sky2: [0.06, 0.11, 0.26],
+    sunGlow: [0.95, 0.48, 0.20],
     sunPower: 14.0,
-    starVis: 1.0
+    starVis: 0.85
   },
   night: {
-    sunDir: [0.2, 0.9, -0.4],
-    sunCol: [0.05, 0.05, 0.15],
-    ambLow: [0.02, 0.03, 0.08],
-    ambHigh: [0.04, 0.06, 0.14],
-    fog: [0.03, 0.04, 0.08],
+    sunDir: [0.22, 0.88, -0.38],
+    sunCol: [0.14, 0.18, 0.34],
+    ambLow: [0.05, 0.07, 0.14],
+    ambHigh: [0.09, 0.13, 0.24],
+    fog: [0.05, 0.07, 0.13],
     winLit: 1.0,
-    winCol: [1.0, 0.85, 0.5],
-    sky0: [0.02, 0.03, 0.07],
-    sky1: [0.01, 0.02, 0.04],
-    sky2: [0.005, 0.008, 0.02],
-    sunGlow: [0.1, 0.1, 0.25],
-    sunPower: 60.0,
-    starVis: 2.5
+    winCol: [1.0, 0.84, 0.52],
+    sky0: [0.04, 0.06, 0.12],
+    sky1: [0.02, 0.035, 0.08],
+    sky2: [0.008, 0.015, 0.04],
+    sunGlow: [0.18, 0.24, 0.42],
+    sunPower: 52.0,
+    starVis: 2.2
   },
   day: {
-    sunDir: [-0.5, 0.86, 0.3],
-    sunCol: [1.4, 1.35, 1.2],
-    ambLow: [0.25, 0.28, 0.35],
-    ambHigh: [0.45, 0.52, 0.65],
-    fog: [0.65, 0.73, 0.85],
-    winLit: 0.15,
-    winCol: [0.8, 0.8, 0.7],
-    sky0: [0.7, 0.82, 0.95],
-    sky1: [0.45, 0.68, 0.92],
-    sky2: [0.15, 0.48, 0.85],
-    sunGlow: [1.2, 1.1, 0.9],
-    sunPower: 24.0,
+    sunDir: [-0.52, 0.80, 0.36],
+    sunCol: [1.45, 1.38, 1.24],
+    ambLow: [0.26, 0.30, 0.38],
+    ambHigh: [0.50, 0.60, 0.76],
+    fog: [0.68, 0.77, 0.88],
+    winLit: 0.14,
+    winCol: [0.85, 0.88, 0.92],
+    sky0: [0.76, 0.86, 0.96],
+    sky1: [0.46, 0.68, 0.92],
+    sky2: [0.14, 0.44, 0.84],
+    sunGlow: [1.25, 1.15, 0.96],
+    sunPower: 26.0,
     starVis: 0.0
   },
   neon: {
     sunDir: [-0.62, 0.42, 0.30],
-    sunCol: [0.8, 0.1, 0.65],
-    ambLow: [0.06, 0.04, 0.12],
-    ambHigh: [0.14, 0.06, 0.22],
-    fog: [0.10, 0.05, 0.14],
+    sunCol: [0.85, 0.16, 0.72],
+    ambLow: [0.06, 0.04, 0.14],
+    ambHigh: [0.16, 0.08, 0.26],
+    fog: [0.11, 0.06, 0.16],
     winLit: 1.0,
-    winCol: [0.0, 0.95, 0.95],
-    sky0: [0.35, 0.05, 0.25],
-    sky1: [0.15, 0.02, 0.16],
-    sky2: [0.02, 0.01, 0.05],
-    sunGlow: [0.95, 0.0, 0.95],
-    sunPower: 12.0,
-    starVis: 1.2
+    winCol: [0.10, 0.92, 0.98],
+    sky0: [0.38, 0.06, 0.28],
+    sky1: [0.15, 0.03, 0.18],
+    sky2: [0.02, 0.015, 0.06],
+    sunGlow: [0.95, 0.08, 0.90],
+    sunPower: 14.0,
+    starVis: 1.1
   }
 };
-let currentTod = 'dusk';
+let currentTod = 'golden';
 const TOD_KEYS = ['sunDir', 'sunCol', 'ambLow', 'ambHigh', 'fog', 'winLit', 'winCol', 'sky0', 'sky1', 'sky2', 'sunGlow', 'sunPower', 'starVis'];
 let todCurrent = {};
 function initTodCurrent() {
@@ -583,6 +616,31 @@ class SoundEngine {
     src.start();
     this.cityAmbienceNode = src;
     this.cityAmbienceGain = gain;
+    this.hornTimer = setInterval(() => {
+      if (!this.ctx || this.isMuted || __disposed) return;
+      if (Math.random() < 0.35 && player && player.y < 140) this.playDistantHorn();
+    }, 6500);
+  }
+
+  playDistantHorn() {
+    if (!this.ctx || this.isMuted) return;
+    const now = this.ctx.currentTime;
+    const vol = 0.022 * this.sfxVolume;
+    const base = 290 + Math.random() * 65;
+    for (const detune of [0, 1.24]) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 900;
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(base * (detune || 1), now);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(vol, now + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.38);
+      osc.connect(lp); lp.connect(g); g.connect(this.ctx.destination);
+      osc.start(now); osc.stop(now + 0.42);
+    }
   }
 
   playLightHit() { this._playTone(210, 62, 0.11, 'triangle', 0.28, 0.16); }
@@ -770,6 +828,10 @@ try {
   document.getElementById('ovMsg').textContent = 'This browser could not create a WebGL context.';
   throw err;
 }
+
+const envFX = new EnvironmentFX(worldRenderer.scene);
+const vehicleSys = new VehicleSystem(worldRenderer.scene);
+const npcSys = new NPCSystem(worldRenderer.scene);
 
 const loaderBadge = document.getElementById('modelLoader');
 const loaderText = document.getElementById('modelLoaderText');
@@ -966,6 +1028,7 @@ function buildWorld(){
   pushBox(water,0,-2.2,0,ISL_X*9,1.0,ISL_Z*2.7,.05,.07,.12,false);
 
   worldRenderer.setWorldArrays(water, land, city.arr);
+  envFX.populate(city);
   return {
     water,
     land,
@@ -1020,18 +1083,21 @@ function spawnTraffic(){
                hc:[.55+rnd()*.35,.42+rnd()*.30,.34+rnd()*.28],
                per:2*((b.w+6)+(b.d+6)), ph:rnd()*6.3});
   }
+  vehicleSys.assignVehicleMeta(cars, rnd);
+  npcSys.assignNpcMeta(peds, rnd);
 }
 
 function updateTraffic(dt){
   for(const c of cars){
+    const moveSpd = c.curSpd !== undefined ? c.curSpd : c.spd;
     if(c.axis==='z'){
-      c.z+=c.dir*c.spd*dt;
+      c.z+=c.dir*moveSpd*dt;
       if(c.z> ISL_Z) c.z=-ISL_Z; else if(c.z<-ISL_Z) c.z=ISL_Z;
       c.x=c.ax+centreX(c.z)+c.dir*7;
       // Avenues narrow at the island tips; skip cars that fall off the land
       c.hidden=!onLand(c.x,c.z);
     } else {
-      c.x+=c.dir*c.spd*dt;
+      c.x+=c.dir*moveSpd*dt;
       const hw=halfWidth(c.sz), cc=centreX(c.sz);
       if(c.x>cc+hw) c.x=cc-hw; else if(c.x<cc-hw) c.x=cc+hw;
       // The wrap uses the centreline's width, but the lane is offset in z, so
@@ -1039,7 +1105,7 @@ function updateTraffic(dt){
       c.hidden=!onLand(c.x,c.z);
     }
   }
-  for(const p of peds) p.t=(p.t+p.dir*p.spd*dt/4+1)%1;
+  // Pedestrian motion is updated inside npcSys.updateAndRender with speed/scared/idle variation!
 }
 
 /** Position of a pedestrian along its block's sidewalk perimeter. */
@@ -2454,33 +2520,13 @@ function render(now, dt = 0.016){
   });
   character.getWebOrigins(_webLeftOrigin, _webRightOrigin);
 
-  /* ---- Traffic + pedestrians + enemies + particles, batched into one draw call ---- */
+  /* ---- Detailed Instanced Vehicles, Articulated NPCs & Living Environment FX ---- */
+  vehicleSys.updateTrafficAndRender(cars, game.running ? dt : 0.008, now, cam, ST);
+  npcSys.updateAndRender(peds, pedPos, game.running ? dt : 0.008, now, cam, player);
+  envFX.update(game.running ? dt : 0.016, now, cam, vehicleSys.signalCycle);
+
+  /* ---- Dynamic batch mesh: enemies, props, projectiles & particles ---- */
   bp = 0;
-  const CULL = 430, CULL2 = CULL * CULL;
-  for (const c of cars) {
-    if (c.hidden) continue;
-    const dx = c.x - cam.x, dz = c.z - cam.z; if (dx * dx + dz * dz > CULL2) continue;
-    const yaw = c.axis === 'z' ? (c.dir > 0 ? 0 : Math.PI) : (c.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
-    const L = c.truck ? 7.2 : 4.6, W = 2.1, H = c.truck ? 3.0 : 1.7;
-    emitBox(c.x, H / 2 + 0.3, c.z, W, H / 2, L, yaw, c.col[0], c.col[1], c.col[2]);
-    const hx = Math.sin(yaw), hz = Math.cos(yaw);
-    emitBox(c.x + hx * L * 0.52, 1.1, c.z + hz * L * 0.52, W * 0.82, 0.34, 0.30, yaw, 3.0, 2.7, 2.0);
-    emitBox(c.x - hx * L * 0.52, 1.1, c.z - hz * L * 0.52, W * 0.78, 0.28, 0.26, yaw, 2.4, 0.16, 0.12);
-  }
-  for (const p of peds) {
-    const q = pedPos(p);
-    const dx = q.x - cam.x, dz = q.z - cam.z, d2 = dx * dx + dz * dz;
-    if (d2 > 90000) continue;
-    const ph = p.t * p.per / 1.5 + p.ph, sw = Math.sin(ph);
-    const bob = Math.abs(Math.cos(ph)) * 0.16;
-    if (d2 < 19000) {
-      emitHumanoid(q.x, bob, q.z, q.yaw, 0.85, p.col, p.hc,
-                   sw * 0.62, -sw * 0.62, -sw * 0.55, sw * 0.55, 0.06);
-    } else {
-      emitBox(q.x, 1.32 + bob, q.z, 0.48, 0.60, 0.29, q.yaw, p.col[0], p.col[1], p.col[2]);
-      emitBox(q.x, 2.20 + bob, q.z, 0.28, 0.26, 0.28, q.yaw, p.hc[0], p.hc[1], p.hc[2]);
-    }
-  }
 
   /* ---- Interactive city props, civilians & web projectiles ---- */
   if (envSys) envSys.emitBatch(cam, emitBox);
@@ -3372,6 +3418,10 @@ if(!__disposed) game.raf=requestAnimationFrame(loop);
     if (game && game.raf) cancelAnimationFrame(game.raf);
     if (document.pointerLockElement === canvas && document.exitPointerLock) {
       try { document.exitPointerLock(); } catch (_) {}
+    }
+    if (sfx && sfx.hornTimer) {
+      clearInterval(sfx.hornTimer);
+      sfx.hornTimer = null;
     }
     if (sfx && sfx.ctx && typeof sfx.ctx.close === "function") {
       try { sfx.ctx.close(); } catch (_) {}

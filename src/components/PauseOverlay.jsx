@@ -15,14 +15,20 @@ export function PauseOverlay() {
         <div className="setting-item">
           <label>TIME OF DAY</label>
           <div className="btn-group" id="todGroup">
-            <button className="s-btn active" data-tod="dusk">
-              DUSK
-            </button>
-            <button className="s-btn" data-tod="night">
-              NIGHT
+            <button className="s-btn active" data-tod="golden">
+              GOLDEN
             </button>
             <button className="s-btn" data-tod="day">
               DAY
+            </button>
+            <button className="s-btn" data-tod="dusk">
+              DUSK
+            </button>
+            <button className="s-btn" data-tod="overcast">
+              OVERCAST
+            </button>
+            <button className="s-btn" data-tod="night">
+              NIGHT
             </button>
             <button className="s-btn" data-tod="neon">
               NEON
